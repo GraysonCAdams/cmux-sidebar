@@ -336,6 +336,7 @@ function handleRowClick(w, payload) {
     // the "Mark Workspace as Read" menu item). Cmd- and Shift-clicks only
     // change the multi-selection, so they leave it.
     if ((w.unread ?? 0) > 0) cmux("workspace.action", { action: "mark_read", workspace_id: id });
+    dismissSummary(w);
   }
   lastClickedId = id;
 }
@@ -678,9 +679,27 @@ function shortClock(epoch) {
   return ((h + 11) % 12 + 1) + ":" + String(d.getMinutes()).padStart(2, "0") + (h < 12 ? " AM" : " PM");
 }
 
+// Personal: a plain click on a row hides its summary until the hooks write a
+// different one. Kept in this file's memory, keyed by workspace id: cmux gives
+// a custom sidebar no store it can both write and read back, and a Stop does
+// not mark a row unread, so the read state cannot stand in. The memory lasts
+// until the file reloads (a rebuild by cmux-sidebar-build or an edit), after
+// which dismissed summaries show again.
+const dismissedSummary = new Map();
+const [dismissTick, setDismissTick] = signal(0);
+
+function dismissSummary(w) {
+  const summary = notesOf(w).summary;
+  if (!summary || dismissedSummary.get(w.id) === summary) return;
+  dismissedSummary.set(w.id, summary);
+  setDismissTick(dismissTick() + 1);
+}
+
 // The note lines for one row: summary, then last, then any other keys.
 function noteLines(w) {
+  dismissTick();
   const notes = notesOf(w);
+  if (w && notes.summary && dismissedSummary.get(w.id) === notes.summary) delete notes.summary;
   if (!notes.last && w?.latestAt) notes.last = shortClock(w.latestAt);
   const keys = [...NOTE_ORDER.filter((k) => notes[k]), ...Object.keys(notes).filter((k) => !NOTE_ORDER.includes(k) && notes[k])];
   return keys.map((key) => ({ key, text: notes[key], icon: NOTE_ICONS[key] ?? null }));
