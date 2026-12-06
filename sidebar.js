@@ -1354,8 +1354,7 @@ function accountWidget(a) {
     pie === "" ? null : Group([
       Gap(M.widgetIconGap),
       Text(pie).font(M.widgetFontSize).color(a.fiveHour.hot ? C.error : accountColor(a))
-        .lineLimit(1).fixedSize("horizontal")
-        .help("5-hour window: " + a.fiveHour.pct + "% on average"),
+        .lineLimit(1).fixedSize("horizontal"),
     ]),
     trendText === "" ? null : Group([
       Gap(M.widgetIconGap),
