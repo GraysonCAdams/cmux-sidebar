@@ -1108,7 +1108,7 @@ function groupHeader(groupId) {
     .frame({ maxWidth: "infinity" })
     .fixed()
     .block("h:" + groupId)
-    .onTap(() => { clearMultiSelect(); selectWorkspace(anchor()?.id); })
+    .onTap(() => { clearMultiSelect(); newGroupChat(g()); })
     .contextMenu([
       Button("New Workspace in Group", () => cmux("workspace.group.new_workspace", { group_id: groupId })),
       Divider(),
@@ -1170,6 +1170,7 @@ function groupEditRow(groupId) {
 // changes. Run from the repo directly, the line stays null and the widget band
 // is hidden. Shape:
 //   { gate: "<path to sandbroker-gate>",
+//     groupChat: "<path to claude-group-chat>",
 //     account: { label, weeklyPct, combinedPct, last,
 //                nextReset: { date, freesPct } | null } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
@@ -1236,6 +1237,22 @@ function runGate(action, vault) {
   cmux("workspace.create", {
     title: (action === "unlock" ? "Unlock " : "Lock ") + vault,
     initial_command: WIDGET_STATE.gate + " " + action + " " + vault + minutes,
+    focus: true,
+  });
+}
+
+// Personal: a click on a group header starts a new Claude chat at the end of
+// that group: cmux makes the workspace there, focused, and its terminal runs
+// claude-group-chat, which starts the chat under dtach and attaches to it. Run
+// from the repo directly (no widget state), the click selects the group's
+// anchor, as the built-in does.
+function newGroupChat(group) {
+  if (!group) return;
+  if (!WIDGET_STATE?.groupChat) { selectWorkspace(group.anchorId); return; }
+  cmux("workspace.create", {
+    group_id: group.id,
+    group_placement: "end",
+    initial_command: WIDGET_STATE.groupChat + " '" + group.name.replace(/'/g, "") + "'",
     focus: true,
   });
 }
