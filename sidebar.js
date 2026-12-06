@@ -269,7 +269,7 @@ function setOrderOverride(ids) {
 function visibleWorkspaces() {
   closeTick();
   orderTick();
-  let ws = data.workspaces() ?? [];
+  let ws = (data.workspaces() ?? []).filter((w) => w.title !== DISMISS_TITLE);
   for (const id of Array.from(closedOverride)) {
     if (!ws.some((w) => w.id === id)) closedOverride.delete(id);
   }
@@ -680,11 +680,15 @@ function shortClock(epoch) {
 }
 
 // Personal: a plain click on a row hides its summary until the hooks write a
-// different one. Kept in this file's memory, keyed by workspace id: cmux gives
-// a custom sidebar no store it can both write and read back, and a Stop does
-// not mark a row unread, so the read state cannot stand in. The memory lasts
-// until the file reloads (a rebuild by cmux-sidebar-build or an edit), after
-// which dismissed summaries show again.
+// new one. The note itself lives in cmux (the workspace's progress label), and
+// a custom sidebar cannot change it, so the click opens a hidden, unfocused
+// workspace running cmux-sidebar-dismiss, which clears the note and the
+// built-in's summary pill and closes itself; DISMISS_TITLE keeps that
+// workspace out of the rows. Until the note is gone (about a second) the
+// summary is hidden from this file's memory, which a reload of the file
+// forgets. Run from the repo directly (no widget state), only the memory hides
+// it.
+const DISMISS_TITLE = "cmux-sidebar-dismiss";
 const dismissedSummary = new Map();
 const [dismissTick, setDismissTick] = signal(0);
 
@@ -693,6 +697,13 @@ function dismissSummary(w) {
   if (!summary || dismissedSummary.get(w.id) === summary) return;
   dismissedSummary.set(w.id, summary);
   setDismissTick(dismissTick() + 1);
+  if (WIDGET_STATE?.dismiss) {
+    cmux("workspace.create", {
+      title: DISMISS_TITLE,
+      initial_command: WIDGET_STATE.dismiss + " " + w.id,
+      focus: false,
+    });
+  }
 }
 
 // The note lines for one row: summary, then last, then any other keys.
@@ -1171,6 +1182,7 @@ function groupEditRow(groupId) {
 // is hidden. Shape:
 //   { gate: "<path to sandbroker-gate>",
 //     groupChat: "<path to claude-group-chat>",
+//     dismiss: "<path to cmux-sidebar-dismiss>",
 //     account: { label, weeklyPct, combinedPct, last,
 //                nextReset: { date, freesPct } | null,
 //                trend: { arrow: "flat"|"rise"|"steep", dry, emptyAt } | null,
