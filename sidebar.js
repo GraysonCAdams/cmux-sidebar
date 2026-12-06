@@ -111,6 +111,8 @@ const M = {
   bellFontSize: 10,
   bellTitleGap: 4,
   unseenDotSize: 7,
+  // Personal: gap above the last-activity time under the title.
+  timeLineSpacing: 1,
   compactGlyphTitleSpacing: 5,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
   descriptionFontSize: 10.5,
@@ -614,6 +616,15 @@ function If(cond, build) {
   return ForEach({ items: () => (cond() ? [true] : []), key: () => "on" }, () => build());
 }
 
+// Local HH:MM:SS for an epoch in seconds, the format of the last-message clock
+// in Grayson's Claude Code status line.
+function clockTime(epoch) {
+  if (!epoch) return "";
+  const d = new Date(epoch * 1000);
+  const two = (n) => String(n).padStart(2, "0");
+  return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+}
+
 function homeShortened(path) {
   return (path ?? "").replace(/^\/Users\/[^/]+(?=\/|$)/, "~");
 }
@@ -808,6 +819,16 @@ function workspaceRow(w, entry) {
 
   const details = VStack({ spacing: 0 }, [
     titleLine,
+    // Personal: when the last prompt was submitted (latestAt), lined up with
+    // the title text.
+    If(() => !!w()?.latestAt, () =>
+      Text(() => clockTime(w()?.latestAt))
+        .font(M.detailFontSize).monospaced()
+        .color(sec(C.selected75))
+        .lineLimit(1)
+        .paddingTop(M.timeLineSpacing)
+        .paddingLeading(() => (glyphShown() ? M.compactGlyphFontSize + M.compactGlyphTitleSpacing : 0) + M.textFieldInset)
+        .frame({ maxWidth: "infinity" })),
     SETTINGS.showWorkspaceDescription
       ? detailLine(() => w()?.description ?? "", { size: M.descriptionFontSize, color: sec(C.selected84), lines: 12 })
       : null,
