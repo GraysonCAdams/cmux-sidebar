@@ -1173,7 +1173,8 @@ function groupEditRow(groupId) {
 //     groupChat: "<path to claude-group-chat>",
 //     account: { label, weeklyPct, combinedPct, last,
 //                nextReset: { date, freesPct } | null,
-//                trend: { arrow: "flat"|"rise"|"steep", dryAt } | null } | null,
+//                trend: { arrow: "flat"|"rise"|"steep", dryAt } | null,
+//                fiveHour: { pct, glyph, hot } | null } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
 // `account` is the Claude account Claude Code is signed in as, from
 // claude-swap's files: a short label unique among its accounts ("g*@g*.com"),
@@ -1181,7 +1182,9 @@ function groupEditRow(groupId) {
 // whether it is the last one below the switch lines, and the soonest 7-day
 // reset of any enabled account with usage, with the combined points that
 // reset frees, and the burn trend with any predicted run-out (null until the
-// build has 30 minutes of history). A percent is null when cswap has no reading.
+// build has 30 minutes of history), and a pie of the mean 5-hour usage while
+// any account is using a 5-hour window. A percent is null when cswap has no
+// reading.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
@@ -1329,7 +1332,8 @@ function accountWidget(a) {
   const t = a.trend;
   const arrow = t ? (TREND_ARROWS[t.arrow] ?? "") : "";
   const dry = t?.dryAt ? "dry " + t.dryAt : "";
-  const head = a.label + " " + usage + (arrow ? " " + arrow : "");
+  const pie = a.fiveHour?.glyph ?? "";
+  const head = a.label + " " + usage + (pie ? " " + pie : "") + (arrow ? " " + arrow : "");
   const dryInline = dry !== "" && (head + " " + dry).length <= ACCOUNT_LINE_MAX_CHARS;
   const trendText = arrow + (dryInline ? " " + dry : "");
   const reset = resetText(a);
@@ -1346,6 +1350,12 @@ function accountWidget(a) {
       Gap(M.widgetIconGap),
       Text(usage).font(M.widgetFontSize).monospaced().color(accountColor(a))
         .lineLimit(1).fixedSize("horizontal"),
+    ]),
+    pie === "" ? null : Group([
+      Gap(M.widgetIconGap),
+      Text(pie).font(M.widgetFontSize).color(a.fiveHour.hot ? C.error : accountColor(a))
+        .lineLimit(1).fixedSize("horizontal")
+        .help("5-hour window: " + a.fiveHour.pct + "% on average"),
     ]),
     trendText === "" ? null : Group([
       Gap(M.widgetIconGap),
