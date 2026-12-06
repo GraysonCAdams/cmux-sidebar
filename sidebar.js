@@ -1172,14 +1172,16 @@ function groupEditRow(groupId) {
 //   { gate: "<path to sandbroker-gate>",
 //     groupChat: "<path to claude-group-chat>",
 //     account: { label, weeklyPct, combinedPct, last,
-//                nextReset: { date, freesPct } | null } | null,
+//                nextReset: { date, freesPct } | null,
+//                trend: { arrow: "flat"|"rise"|"steep", dryAt } | null } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
 // `account` is the Claude account Claude Code is signed in as, from
 // claude-swap's files: a short label unique among its accounts ("g*@g*.com"),
 // its 7-day percent, the combined 7-day percent of the enabled accounts,
 // whether it is the last one below the switch lines, and the soonest 7-day
 // reset of any enabled account with usage, with the combined points that
-// reset frees. A percent is null when cswap has no reading.
+// reset frees, and the burn trend with any predicted run-out (null until the
+// build has 30 minutes of history). A percent is null when cswap has no reading.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
@@ -1306,6 +1308,12 @@ const accountColor = (a) => (a.last ? C.error : C.secondary);
 // width of the default sidebar at the widget font) it moves to its own line.
 const ACCOUNT_LINE_MAX_CHARS = 32;
 
+// The burn-rate arrow cmux-sidebar-build picks: flat below a week's even pace,
+// steep from 2 combined points an hour, rising in between. It turns red when
+// the weekly room left on all enabled accounts is predicted to run out before
+// their resets refill it.
+const TREND_ARROWS = { flat: "\u2192", rise: "\u2197", steep: "\u2191" };
+
 // The soonest weekly reset among the enabled accounts, and the combined
 // points it frees, e.g. "+33% Dec 10".
 const resetText = (a) => (a.nextReset ? "+" + a.nextReset.freesPct + "% " + a.nextReset.date : "");
@@ -1316,9 +1324,17 @@ const resetText = (a) => (a.nextReset ? "+" + a.nextReset.freesPct + "% " + a.ne
 function accountWidget(a) {
   const usage = (a.weeklyPct == null ? "" : a.weeklyPct + "%") +
     (a.combinedPct == null ? "" : " (" + a.combinedPct + "%)");
+  // Trend arrow after the usage; with a predicted run-out also its time, when
+  // that still fits on the line.
+  const t = a.trend;
+  const arrow = t ? (TREND_ARROWS[t.arrow] ?? "") : "";
+  const dry = t?.dryAt ? "dry " + t.dryAt : "";
+  const head = a.label + " " + usage + (arrow ? " " + arrow : "");
+  const dryInline = dry !== "" && (head + " " + dry).length <= ACCOUNT_LINE_MAX_CHARS;
+  const trendText = arrow + (dryInline ? " " + dry : "");
   const reset = resetText(a);
   const resetInline = reset !== "" &&
-    (a.label + " " + usage + " \u00b7 " + reset).length <= ACCOUNT_LINE_MAX_CHARS;
+    (head + (dryInline ? " " + dry : "") + " \u00b7 " + reset).length <= ACCOUNT_LINE_MAX_CHARS;
   const line = HStack({ spacing: 0 }, [
     Image("person.crop.circle.fill")
       .font(M.widgetIconFontSize).color(accountColor(a))
@@ -1330,6 +1346,11 @@ function accountWidget(a) {
       Gap(M.widgetIconGap),
       Text(usage).font(M.widgetFontSize).monospaced().color(accountColor(a))
         .lineLimit(1).fixedSize("horizontal"),
+    ]),
+    trendText === "" ? null : Group([
+      Gap(M.widgetIconGap),
+      Text(trendText).font(M.widgetFontSize).monospaced()
+        .color(t.dryAt ? C.error : accountColor(a)).lineLimit(1).fixedSize("horizontal"),
     ]),
     resetInline ? Group([
       Gap(M.widgetIconGap),
