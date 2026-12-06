@@ -1173,7 +1173,7 @@ function groupEditRow(groupId) {
 //     groupChat: "<path to claude-group-chat>",
 //     account: { label, weeklyPct, combinedPct, last,
 //                nextReset: { date, freesPct } | null,
-//                trend: { arrow: "flat"|"rise"|"steep", dryAt } | null,
+//                trend: { arrow: "flat"|"rise"|"steep", dry, emptyAt } | null,
 //                fiveHour: { pct, glyph, hot } | null } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
 // `account` is the Claude account Claude Code is signed in as, from
@@ -1181,8 +1181,8 @@ function groupEditRow(groupId) {
 // its 7-day percent, the combined 7-day percent of the enabled accounts,
 // whether it is the last one below the switch lines, and the soonest 7-day
 // reset of any enabled account with usage, with the combined points that
-// reset frees, and the burn trend with any predicted run-out (null until the
-// build has 30 minutes of history), and a pie of the mean 5-hour usage while
+// reset frees, and the burn trend with the no-reset run-out date (null until
+// the build has 30 minutes of history), and a pie of the mean 5-hour usage while
 // any account is using a 5-hour window. A percent is null when cswap has no
 // reading.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
@@ -1312,9 +1312,9 @@ const accountColor = (a) => (a.last ? C.error : C.secondary);
 const ACCOUNT_LINE_MAX_CHARS = 32;
 
 // The burn-rate arrow cmux-sidebar-build picks: flat below a week's even pace,
-// steep from 2 combined points an hour, rising in between. It turns red when
-// the weekly room left on all enabled accounts is predicted to run out before
-// their resets refill it.
+// steep from 2 combined points an hour, rising in between. It is followed by
+// the date the weekly room would run out with no reset, and both turn red when
+// the room is predicted to run out even with the resets refilling it.
 const TREND_ARROWS = { flat: "\u2192", rise: "\u2197", steep: "\u2191" };
 
 // The soonest weekly reset among the enabled accounts, and the combined
@@ -1327,18 +1327,27 @@ const resetText = (a) => (a.nextReset ? "+" + a.nextReset.freesPct + "% " + a.ne
 function accountWidget(a) {
   const usage = (a.weeklyPct == null ? "" : a.weeklyPct + "%") +
     (a.combinedPct == null ? "" : " (" + a.combinedPct + "%)");
-  // Trend arrow after the usage; with a predicted run-out also its time, when
-  // that still fits on the line.
-  const t = a.trend;
-  const arrow = t ? (TREND_ARROWS[t.arrow] ?? "") : "";
-  const dry = t?.dryAt ? "dry " + t.dryAt : "";
   const pie = a.fiveHour?.glyph ?? "";
-  const head = a.label + " " + usage + (pie ? " " + pie : "") + (arrow ? " " + arrow : "");
-  const dryInline = dry !== "" && (head + " " + dry).length <= ACCOUNT_LINE_MAX_CHARS;
-  const trendText = arrow + (dryInline ? " " + dry : "");
+  const head = a.label + " " + usage + (pie ? " " + pie : "");
+  // The tail: the next reset, then the trend arrow with the date the weekly
+  // room would run out if no reset came. Dim, with the arrow and date red
+  // when even the resets do not refill the room in time.
   const reset = resetText(a);
-  const resetInline = reset !== "" &&
-    (head + (dryInline ? " " + dry : "") + " \u00b7 " + reset).length <= ACCOUNT_LINE_MAX_CHARS;
+  const t = a.trend;
+  const trend = t ? [TREND_ARROWS[t.arrow] ?? "", t.emptyAt ?? ""].filter(Boolean).join(" ") : "";
+  const tailText = [reset, trend].filter(Boolean).join(" \u00b7 ");
+  const tailInline = tailText !== "" &&
+    (head + " \u00b7 " + tailText).length <= ACCOUNT_LINE_MAX_CHARS;
+  const tail = (lead) => [
+    lead ? Text(lead).font(M.widgetFontSize).monospaced().color("tertiary")
+      .lineLimit(1).fixedSize("horizontal") : null,
+    reset === "" ? null : Text(reset).font(M.widgetFontSize).monospaced().color("tertiary")
+      .lineLimit(1).fixedSize("horizontal"),
+    reset !== "" && trend !== "" ? Text(" \u00b7 ").font(M.widgetFontSize).monospaced()
+      .color("tertiary").lineLimit(1).fixedSize("horizontal") : null,
+    trend === "" ? null : Text(trend).font(M.widgetFontSize).monospaced()
+      .color(t.dry ? C.error : "tertiary").lineLimit(1).fixedSize("horizontal"),
+  ].filter(Boolean);
   const line = HStack({ spacing: 0 }, [
     Image("person.crop.circle.fill")
       .font(M.widgetIconFontSize).color(accountColor(a))
@@ -1356,26 +1365,16 @@ function accountWidget(a) {
       Text(pie).font(M.widgetFontSize).color(a.fiveHour.hot ? C.error : accountColor(a))
         .lineLimit(1).fixedSize("horizontal"),
     ]),
-    trendText === "" ? null : Group([
-      Gap(M.widgetIconGap),
-      Text(trendText).font(M.widgetFontSize).monospaced()
-        .color(t.dryAt ? C.error : accountColor(a)).lineLimit(1).fixedSize("horizontal"),
-    ]),
-    resetInline ? Group([
-      Gap(M.widgetIconGap),
-      Text("\u00b7 " + reset).font(M.widgetFontSize).monospaced().color("tertiary")
-        .lineLimit(1).fixedSize("horizontal"),
-    ]) : null,
+    tailInline ? Group([Gap(M.widgetIconGap), ...tail("\u00b7 ")]) : null,
     Spacer({ minLength: 0 }),
   ].filter(Boolean)).frame({ maxWidth: "infinity", height: M.widgetLineHeight });
-  if (reset === "" || resetInline) return line;
-  // The reset on its own dim line, aligned under the email.
+  if (tailText === "" || tailInline) return line;
+  // The tail on its own dim line, aligned under the label.
   return VStack({ spacing: M.widgetLineSpacing, alignment: "leading" }, [
     line,
     HStack({ spacing: 0 }, [
       Gap(M.widgetIconSide + M.widgetIconGap),
-      Text(reset).font(M.widgetFontSize).monospaced().color("tertiary")
-        .lineLimit(1).truncation("tail"),
+      ...tail(""),
       Spacer({ minLength: 0 }),
     ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight }),
   ]);
