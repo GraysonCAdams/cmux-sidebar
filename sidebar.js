@@ -744,8 +744,10 @@ function workspaceRow(w, entry) {
   const unread = () => (w()?.unread ?? 0) > 0;
   const running = () => !compact && agentRunning(w());
   const spinnerAt = (side) => () => running() && SETTINGS.loadingSpinnerPosition === side;
-  // A spinner on the same side takes the slot from the badge.
-  const badgeAt = (side) => () => !compact && unread() && SETTINGS.notificationBadgePosition === side && !spinnerAt(side)();
+  // A spinner on the same side takes the slot from the badge. Personal: the
+  // badge also shows in compact mode, where the built-in hides it, so an
+  // unread count stays visible at the trailing edge.
+  const badgeAt = (side) => () => unread() && SETTINGS.notificationBadgePosition === side && !spinnerAt(side)();
   const fg = (selColor, color) => () => (sel() ? selColor : color);
   const sec = (selColor) => fg(selColor, C.secondary);
 
