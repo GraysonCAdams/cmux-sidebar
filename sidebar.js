@@ -102,6 +102,10 @@ const M = {
   closeFontSize: 9,
   compactGlyphFontSize: 11,
   compactGlyphPullIn: 4, // glyph sits 4 pt into the leading padding
+  // Personal: space between the color rail and the compact status glyph. The
+  // built-in pulls the glyph into the leading padding until it almost touches
+  // the rail (0 pt here); this keeps the two visibly apart.
+  railGlyphGap: 6,
   compactGlyphTitleSpacing: 5,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
   descriptionFontSize: 10.5,
@@ -818,9 +822,10 @@ function workspaceRow(w, entry) {
         ]).paddingTop(M.detailSpacing))
       : null,
   ].filter(Boolean))
-    // The rail occupies railInset + railWidth of the leading padding; a
-    // compact glyph pulls 4 pt further into it.
-    .paddingLeading(() => M.rowPaddingLeading - M.railInset - M.railWidth - (glyphShown() ? M.compactGlyphPullIn : 0))
+    // The rail occupies railInset + railWidth of the leading padding. The
+    // built-in pulls a compact glyph 4 pt further in, flush with the rail;
+    // here the glyph keeps railGlyphGap from it instead.
+    .paddingLeading(() => (glyphShown() ? M.railGlyphGap : M.rowPaddingLeading - M.railInset - M.railWidth))
     .paddingTrailing(M.rowPaddingTrailing)
     .paddingVertical(M.rowPaddingVertical)
     .frame({ maxWidth: "infinity" });
