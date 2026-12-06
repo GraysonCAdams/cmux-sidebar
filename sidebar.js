@@ -14,8 +14,9 @@
 // any later version. It is distributed WITHOUT ANY WARRANTY; see the GNU
 // General Public License for details: https://www.gnu.org/licenses/gpl-3.0.html
 //
-// Install:  ln -s "$PWD/sidebar.js" ~/.config/cmux/sidebars/grayson.js
-//           (cmux names a sidebar after its file, here "grayson")
+// Install:  cmux-sidebar-build (in Grayson's dotfiles) writes this file to
+//           ~/.config/cmux/sidebars/grayson.js with the widget state filled
+//           in; see WIDGET_STATE below. cmux names a sidebar after its file.
 // Use:      right-click the sidebar toggle button and pick "grayson",
 //           or run `cmux sidebar select grayson`.
 //

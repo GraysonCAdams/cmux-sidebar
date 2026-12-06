@@ -1,3 +1,28 @@
+# cmux-sidebar (Grayson's fork)
+
+This fork of [312-dev/cmux-sidebar-template](https://github.com/312-dev/cmux-sidebar-template) is Grayson's own sidebar. It keeps the replica and changes a few things, each marked "Personal" in `sidebar.js`:
+
+- `SETTINGS` match his `cmux.json`: compact agent status, trailing badge and spinner, every detail line off.
+- A clear gap (`M.railGlyphGap`, 6pt) between the color rail and the status glyph. The glyph slot is always reserved, so titles line up.
+- A bell after the title while an agent waits on input, with an amber wash on that row. Idle and finished rows draw no glyph; unseen output is a faint hollow dot.
+- The unread count badge stays at the trailing edge in compact mode, where the built-in hides it.
+- The time of the last submitted prompt (`latestAt`) under the title, as HH:MM:SS.
+- A sandbroker band above the rows: one line per vault, a lock glyph, and for an unlocked vault the time it relocks (amber under 60 minutes, red under 15). Tapping a gated vault opens a workspace running `sudo sandbroker unlock` or `lock`.
+
+![Built-in sidebar on the left, this fork on the right](screenshots/grayson-side-by-side.png)
+
+The screenshot overlays mock agent state on test workspaces to show the bell, wash, dot and times, and it predates the one-line-per-vault band (it shows `Dev` and `Prod 5:44 PM` on one line).
+
+Agent status, the bell, the wash and the prompt time come from `agents[]` and `latestAt` in cmux's sidebar data. cmux fills those only for chats its own hooks see, so chats started outside cmux's `claude` wrapper show none of them.
+
+### Install
+
+The sandbroker state can't reach a custom sidebar through cmux's data, so the installed file is generated: `cmux-sidebar-build` (Grayson's dotfiles, `scripts/.local/bin`) copies `sidebar.js` to `~/.config/cmux/sidebars/grayson.js` with the `@widget-state` line filled in, and cmux hot-reloads it. The launchd agent `com.grayson.cmux-sidebar-build` reruns it every 60 seconds and when `sidebar.js` is saved. Run from the repo directly, the band is hidden.
+
+Select it from the sidebar toggle button's right-click menu, or with `cmux sidebar select grayson`.
+
+---
+
 # cmux-sidebar-template
 
 A custom sidebar for [cmux](https://github.com/manaflow-ai/cmux) that copies the built-in workspace sidebar as closely as the custom-sidebar runtime allows: same row heights, insets, color rail, selection, group headers, status glyphs and right-click menus. It is meant as a starting point. Fork it, change the parts you care about, and keep everything else looking like cmux.
