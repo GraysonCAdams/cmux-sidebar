@@ -119,6 +119,7 @@ const M = {
   widgetIconSide: 12,
   widgetIconGap: 3,
   widgetSpacing: 12,
+  widgetLineSpacing: 3,
   widgetPaddingVertical: 4,
   compactGlyphTitleSpacing: 5,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
@@ -1087,13 +1088,16 @@ function groupEditRow(groupId) {
 // changes. Run from the repo directly, the line stays null and the widget band
 // is hidden. Shape:
 //   { gate: "<path to sandbroker-gate>",
-//     vaults: [{ name, state: "locked"|"unlocked"|"down"|"unknown", until }] }
-// `until` is the epoch second an unlock expires. Vaults with no unlock gate
-// are left out.
+//     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
+// One entry per vault `sandbroker locks` lists, in its order. "open" is a vault
+// with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
 
 // Minutes a tap unlocks a vault for (sandbroker allows 1 to 480).
 const UNLOCK_MINUTES = 480;
+// An unlocked vault's expiry time turns amber, then red, as it nears.
+const EXPIRY_AMBER_MINUTES = 60;
+const EXPIRY_RED_MINUTES = 15;
 
 const nowEpoch = () => data.clock()?.epoch ?? Math.floor(Date.now() / 1000);
 
@@ -1104,9 +1108,34 @@ function vaultState(v) {
   return v.state;
 }
 
-function minutesLeft(v) {
-  return Math.max(1, Math.ceil(((v.until ?? 0) - nowEpoch()) / 60));
+// Local 12-hour clock time of an epoch second, e.g. "4:12 PM".
+function expiryTime(epoch) {
+  const d = new Date(epoch * 1000);
+  const h = d.getHours();
+  return ((h + 11) % 12 + 1) + ":" + String(d.getMinutes()).padStart(2, "0") + (h < 12 ? " AM" : " PM");
 }
+
+function vaultColor(v) {
+  switch (vaultState(v)) {
+    case "unlocked": {
+      const left = ((v.until ?? 0) - nowEpoch()) / 60;
+      if (left < EXPIRY_RED_MINUTES) return C.error;
+      if (left < EXPIRY_AMBER_MINUTES) return C.needsInput;
+      return C.primary;
+    }
+    case "open":
+    case "locked":
+      return C.secondary;
+    default: // daemon down or an answer this file does not know
+      return C.error;
+  }
+}
+
+const VAULT_SYMBOL = {
+  open: "lock.open",
+  unlocked: "lock.open.fill",
+  locked: "lock.fill",
+};
 
 // Opens a focused workspace running sandbroker-gate, which runs the sudo
 // command (Grayson types his password there), rebuilds this file so the
@@ -1121,19 +1150,32 @@ function runGate(action, vault) {
   });
 }
 
+// One vault: lock glyph, name, and the expiry time while unlocked. A tap
+// locks an unlocked vault and unlocks a locked one; a vault with no gate
+// (open) shows only its name and does nothing.
 function vaultWidget(v) {
   const st = () => vaultState(v);
-  const tint = () => (st() === "unlocked" ? C.needsInput : (st() === "locked" ? C.secondary : C.error));
-  return HStack({ spacing: 0 }, [
-    Image(() => (st() === "unlocked" ? "lock.open.fill" : (st() === "locked" ? "lock.fill" : "exclamationmark.lock.fill")))
-      .font(M.widgetIconFontSize).color(tint)
+  const gated = v.state !== "open";
+  const label = () => {
+    switch (st()) {
+      case "unlocked": return expiryTime(v.until);
+      case "locked": case "open": return "";
+      default: return st();
+    }
+  };
+  const widget = HStack({ spacing: 0 }, [
+    Image(() => VAULT_SYMBOL[st()] ?? "exclamationmark.lock.fill")
+      .font(M.widgetIconFontSize).color(() => vaultColor(v))
       .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
     Gap(M.widgetIconGap),
     Text(v.name).font(M.widgetFontSize).weight("semibold").color(C.secondary),
-    Gap(M.widgetIconGap),
-    Text(() => (st() === "unlocked" ? minutesLeft(v) + "m" : (st() === "locked" ? "locked" : st())))
-      .font(M.widgetFontSize).monospaced().color(tint),
-  ])
+    If(() => label() !== "", () => Group([
+      Gap(M.widgetIconGap),
+      Text(label).font(M.widgetFontSize).monospaced().color(() => vaultColor(v)),
+    ])),
+  ]);
+  if (!gated) return widget;
+  return widget
     .cursor("pointer")
     .onTap(() => runGate(st() === "unlocked" ? "lock" : "unlock", v.name))
     .contextMenu([
@@ -1142,15 +1184,18 @@ function vaultWidget(v) {
     ]);
 }
 
-// A band above the rows. The host wraps every JS sidebar in one scroll view,
-// so the band scrolls with the list; it stays in view while the list fits.
+// A band above the rows, two vaults to a line. The host wraps every JS
+// sidebar in one scroll view, so the band scrolls with the list; it stays in
+// view while the list fits.
+const VAULTS_PER_LINE = 2;
 function widgetBand() {
   const vaults = WIDGET_STATE?.vaults ?? [];
   if (vaults.length === 0) return null;
-  return HStack({ spacing: M.widgetSpacing }, [
-    ...vaults.map(vaultWidget),
-    Spacer({ minLength: 0 }),
-  ])
+  const lines = [];
+  for (let i = 0; i < vaults.length; i += VAULTS_PER_LINE) lines.push(vaults.slice(i, i + VAULTS_PER_LINE));
+  return VStack({ spacing: M.widgetLineSpacing }, lines.map((line) =>
+    HStack({ spacing: M.widgetSpacing }, [...line.map(vaultWidget), Spacer({ minLength: 0 })])
+      .frame({ maxWidth: "infinity" })))
     .paddingLeading(M.rowPaddingLeading)
     .paddingVertical(M.widgetPaddingVertical)
     .frame({ maxWidth: "infinity" });
