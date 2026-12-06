@@ -106,6 +106,11 @@ const M = {
   // built-in pulls the glyph into the leading padding until it almost touches
   // the rail (0 pt here); this keeps the two visibly apart.
   railGlyphGap: 6,
+  // Personal: the bell that follows the title while an agent waits on input,
+  // and the hollow dot for unseen output.
+  bellFontSize: 10,
+  bellTitleGap: 4,
+  unseenDotSize: 7,
   compactGlyphTitleSpacing: 5,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
   descriptionFontSize: 10.5,
@@ -162,6 +167,8 @@ const C = {
   selectedBadgeFill: "#FFFFFF40", // primary text at 25%
   needsInput: "#FAB00A", // SidebarCompactStatusGlyph.needsInputColor
   unseen: DARK ? "#0A84FF" : "#007AFF", // systemBlue
+  // Personal: faint label color for the unseen-output dot.
+  unseenFaint: DARK ? "#FFFFFF66" : "#00000059",
   error: DARK ? "#FF453A" : "#FF3B30", // systemRed
   merged: DARK ? "#BF5AF2" : "#AF52DE", // systemPurple
 };
@@ -487,6 +494,16 @@ function groupKind(g) {
   return best;
 }
 
+// Personal: which state, if any, draws in the leading glyph slot. Waiting on
+// input moves to a bell after the title (titleBell); idle, finished, pull
+// request, branch and plain terminal rows draw nothing.
+const LEADING_KINDS = ["running", "subagents", "unseen"];
+function leadingKind(w) {
+  const k = compactKind(w);
+  return LEADING_KINDS.includes(k) ? k : null;
+}
+const titleBell = (w) => compactKind(w) === "needsInput";
+
 const agentRunning = (w) => SETTINGS.showAgentActivity && (w?.agents ?? []).some((a) => a.status === "working");
 
 // --- drop resolution -----------------------------------------------------------------
@@ -716,8 +733,10 @@ function workspaceRow(w, entry) {
   const sel = () => isSelected(w());
   const multiSel = () => isMultiSelected(w());
   const compact = SETTINGS.compactAgentStatus;
-  const kind = () => compactKind(w());
-  const glyphShown = () => compact && glyphSymbol(kind()) !== null;
+  // Personal: in compact mode the glyph slot is always reserved, so titles
+  // line up whether or not a row has a glyph.
+  const glyphShown = () => compact;
+  const lead = () => leadingKind(w());
   const unread = () => (w()?.unread ?? 0) > 0;
   const running = () => !compact && agentRunning(w());
   const spinnerAt = (side) => () => running() && SETTINGS.loadingSpinnerPosition === side;
@@ -737,19 +756,32 @@ function workspaceRow(w, entry) {
       Gap(M.titleRowSpacing),
     ])),
     // Compact agent status glyph (sidebar.compactAgentStatus).
+    // Unseen output is a faint hollow dot rather than the built-in's blue one.
     If(glyphShown, () => Group([
-      Image(() => glyphSymbol(kind()) ?? "circle")
-        .font(() => glyphSize(kind()))
-        .color(() => glyphColor(kind(), sel()))
+      Image(() => (lead() === "unseen" ? "circle" : (glyphSymbol(lead()) ?? "circle")))
+        .font(() => (lead() === "unseen" ? M.unseenDotSize : glyphSize(lead())))
+        .color(() => (lead() === "unseen" ? (sel() ? C.selected60 : C.unseenFaint) : glyphColor(lead(), sel())))
+        .opacity(() => (lead() ? 1 : 0))
         .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize }),
       Gap(M.compactGlyphTitleSpacing),
     ])),
+    // The title keeps its natural width so the bell sits right after it; the
+    // spacer takes the rest of the line.
     Text(() => displayTitle(w()))
       .font(M.titleFontSize).weight("semibold")
       .color(fg(C.selected, C.primary))
       .lineLimit(1).truncation("tail")
       .paddingLeading(M.textFieldInset)
-      .frame({ maxWidth: "infinity", height: M.titleLineHeight }),
+      .frame({ height: M.titleLineHeight }),
+    If(() => compact && titleBell(w()), () => Group([
+      Gap(M.bellTitleGap),
+      Image(() => glyphSymbol("needsInput") ?? "bell.fill")
+        .font(M.bellFontSize)
+        .color(() => (sel() ? C.selected95 : C.needsInput))
+        .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize })
+        .layoutPriority(2),
+    ])),
+    Spacer({ minLength: 0 }),
     // Trailing slot (always reserved, as the built-in reserves it for the
     // close button): badge or spinner at rest, close button on hover.
     Gap(M.titleRowSpacing),
