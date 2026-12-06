@@ -169,6 +169,8 @@ const C = {
   unseen: DARK ? "#0A84FF" : "#007AFF", // systemBlue
   // Personal: faint label color for the unseen-output dot.
   unseenFaint: DARK ? "#FFFFFF66" : "#00000059",
+  // Personal: wash on a row whose agent waits on input (needsInput at 12%).
+  needsInputTint: "#FAB00A1F",
   error: DARK ? "#FF453A" : "#FF3B30", // systemRed
   merged: DARK ? "#BF5AF2" : "#AF52DE", // systemPurple
 };
@@ -737,6 +739,8 @@ function workspaceRow(w, entry) {
   // line up whether or not a row has a glyph.
   const glyphShown = () => compact;
   const lead = () => leadingKind(w());
+  // Personal: rows that need Grayson get a wash (the selection fill wins).
+  const tinted = () => titleBell(w());
   const unread = () => (w()?.unread ?? 0) > 0;
   const running = () => !compact && agentRunning(w());
   const spinnerAt = (side) => () => running() && SETTINGS.loadingSpinnerPosition === side;
@@ -877,8 +881,8 @@ function workspaceRow(w, entry) {
   return HStack({ spacing: 0, alignment: "top" }, [rail, details])
     .fixedSize("vertical")
     .cornerRadius(M.rowCornerRadius)
-    .background(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : null)))
-    .hoverBackground(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : C.noWash)))
+    .background(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : (tinted() ? C.needsInputTint : null))))
+    .hoverBackground(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : (tinted() ? C.needsInputTint : C.noWash))))
     .marginLeading(() => (entry().groupId ? M.memberIndent : 0))
     .frame({ maxWidth: "infinity" })
     .block(() => (entry().groupId ? "h:" + entry().groupId : null))
