@@ -1151,14 +1151,15 @@ function groupEditRow(groupId) {
 // changes. Run from the repo directly, the line stays null and the widget band
 // is hidden. Shape:
 //   { gate: "<path to sandbroker-gate>",
-//     account: { email, weeklyPct, combinedPct, last,
+//     account: { label, weeklyPct, combinedPct, last,
 //                nextReset: { date, freesPct } | null } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
 // `account` is the Claude account Claude Code is signed in as, from
-// claude-swap's files: its 7-day percent, the combined 7-day percent of the
-// enabled accounts, whether it is the last one below the switch lines, and the
-// soonest 7-day reset of any enabled account with usage, with the combined
-// points that reset frees. A percent is null when cswap has no reading.
+// claude-swap's files: a short label unique among its accounts ("g*@g*.com"),
+// its 7-day percent, the combined 7-day percent of the enabled accounts,
+// whether it is the last one below the switch lines, and the soonest 7-day
+// reset of any enabled account with usage, with the combined points that
+// reset frees. A percent is null when cswap has no reading.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
@@ -1273,7 +1274,7 @@ const ACCOUNT_LINE_MAX_CHARS = 32;
 // points it frees, e.g. "+33% Dec 10".
 const resetText = (a) => (a.nextReset ? "+" + a.nextReset.freesPct + "% " + a.nextReset.date : "");
 
-// The Claude account Claude Code is signed in as: its email, its weekly
+// The Claude account Claude Code is signed in as: its short label, its weekly
 // usage, the combined weekly usage of all enabled accounts in parentheses,
 // and the next reset. Display only: a tap does nothing.
 function accountWidget(a) {
@@ -1281,13 +1282,13 @@ function accountWidget(a) {
     (a.combinedPct == null ? "" : " (" + a.combinedPct + "%)");
   const reset = resetText(a);
   const resetInline = reset !== "" &&
-    (a.email + " " + usage + " \u00b7 " + reset).length <= ACCOUNT_LINE_MAX_CHARS;
+    (a.label + " " + usage + " \u00b7 " + reset).length <= ACCOUNT_LINE_MAX_CHARS;
   const line = HStack({ spacing: 0 }, [
     Image("person.crop.circle.fill")
       .font(M.widgetIconFontSize).color(accountColor(a))
       .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
     Gap(M.widgetIconGap),
-    Text(a.email).font(M.widgetFontSize).weight("semibold").color(accountColor(a))
+    Text(a.label).font(M.widgetFontSize).weight("semibold").color(accountColor(a))
       .lineLimit(1).truncation("middle"),
     usage === "" ? null : Group([
       Gap(M.widgetIconGap),
