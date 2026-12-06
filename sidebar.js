@@ -1,5 +1,6 @@
-// A custom-sidebar replica of cmux's built-in workspace sidebar, meant as a
-// starting point for your own sidebar. See README.md.
+// Grayson's cmux sidebar: the cmux-sidebar-template replica of the built-in
+// workspace sidebar, with his settings and a few changes of his own (see the
+// "personal" notes in M, C and workspaceRow).
 //
 // Copyright (C) 2026 the cmux-sidebar-template contributors.
 // This file is a derivative of cmux (https://github.com/manaflow-ai/cmux),
@@ -13,15 +14,15 @@
 // any later version. It is distributed WITHOUT ANY WARRANTY; see the GNU
 // General Public License for details: https://www.gnu.org/licenses/gpl-3.0.html
 //
-// Install:  cp sidebar.js ~/.config/cmux/sidebars/replica.js
-//           (cmux names a sidebar after its file, here "replica")
-// Use:      right-click the sidebar toggle button and pick "replica",
-//           or run `cmux sidebar select replica`.
+// Install:  ln -s "$PWD/sidebar.js" ~/.config/cmux/sidebars/grayson.js
+//           (cmux names a sidebar after its file, here "grayson")
+// Use:      right-click the sidebar toggle button and pick "grayson",
+//           or run `cmux sidebar select grayson`.
 //
 // The built-in sidebar reads its settings (`sidebar.*` in cmux.json) directly.
 // A custom sidebar cannot: the data context carries no settings, so SETTINGS
-// below mirrors them. The defaults are cmux's own defaults; change a value here
-// to match a non-default cmux.json.
+// below mirrors them. The values here match Grayson's cmux.json: compact agent
+// status, trailing badge and spinner, and every detail line off.
 //
 // Where each value comes from (paths in the cmux source tree):
 //   rows      Sources/Sidebar/AppKitList/Cells/SidebarWorkspaceRowCellView.swift
@@ -34,7 +35,7 @@
 //   status    Sources/Sidebar/SidebarCompactStatusGlyph.swift (+Resolve)
 
 // --- settings -------------------------------------------------------------------
-// Mirrors of the cmux.json keys named in each comment. Defaults are cmux's.
+// Mirrors of the cmux.json keys named in each comment.
 const SETTINGS = {
   // The data context does not say whether the window is light or dark; the few
   // colors that are not semantic tokens (accent, washes) are picked from this.
@@ -43,24 +44,24 @@ const SETTINGS = {
   accentHex: null,
   // sidebar.compactAgentStatus: one status glyph before the title instead of
   // the unread badge and the loading spinner.
-  compactAgentStatus: false,
+  compactAgentStatus: true,
   // sidebar.compactStatusIcons: SF Symbol overrides keyed by state, e.g.
   // { needsInput: "bell.fill", unseen: "circlebadge" }.
-  compactStatusIcons: {},
+  compactStatusIcons: { unseen: "circlebadge", needsInput: "bell.fill" },
   // sidebar.notificationBadgePosition / sidebar.loadingSpinnerPosition.
-  notificationBadgePosition: "leading", // "leading" | "trailing"
-  loadingSpinnerPosition: "leading", // "leading" | "trailing"
+  notificationBadgePosition: "trailing", // "leading" | "trailing"
+  loadingSpinnerPosition: "trailing", // "leading" | "trailing"
   // sidebar.showAgentActivity: spinner while a coding agent is working.
   showAgentActivity: true,
   // sidebar.notificationBadgeColor: hex, or null for the accent.
   notificationBadgeColorHex: null,
   // Detail rows (sidebar.show*). The row only draws data the context carries.
-  showWorkspaceDescription: true,
-  showSSH: true,
-  showProgress: true,
-  showBranchDirectory: true,
-  showPullRequests: true,
-  showPorts: true,
+  showWorkspaceDescription: false,
+  showSSH: false,
+  showProgress: false,
+  showBranchDirectory: false,
+  showPullRequests: false,
+  showPorts: false,
   // sidebar.iMessageMode: the latest conversation message under the title.
   iMessageMode: false,
   // workspace todo beta: adds the Status submenu to the row menu.
