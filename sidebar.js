@@ -332,6 +332,10 @@ function handleRowClick(w, payload) {
   } else {
     clearMultiSelect();
     selectWorkspace(id);
+    // Opening a workspace reads it: clear its unread mark (the same verb as
+    // the "Mark Workspace as Read" menu item). Cmd- and Shift-clicks only
+    // change the multi-selection, so they leave it.
+    if ((w.unread ?? 0) > 0) cmux("workspace.action", { action: "mark_read", workspace_id: id });
   }
   lastClickedId = id;
 }
@@ -1147,9 +1151,16 @@ function groupEditRow(groupId) {
 // changes. Run from the repo directly, the line stays null and the widget band
 // is hidden. Shape:
 //   { gate: "<path to sandbroker-gate>",
+//     account: { email, weeklyPct, combinedPct, last,
+//                nextReset: { date, freesPct } | null } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
-// One entry per vault `sandbroker locks` lists, in its order. "open" is a vault
-// with no unlock gate. `until` is the epoch second an unlock expires.
+// `account` is the Claude account Claude Code is signed in as, from
+// claude-swap's files: its 7-day percent, the combined 7-day percent of the
+// enabled accounts, whether it is the last one below the switch lines, and the
+// soonest 7-day reset of any enabled account with usage, with the combined
+// points that reset frees. A percent is null when cswap has no reading.
+// One vault entry per vault `sandbroker locks` lists, in its order. "open" is
+// a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
 
 // Minutes a tap unlocks a vault for (sandbroker allows 1 to 480).
@@ -1248,13 +1259,70 @@ function vaultWidget(v) {
     ]);
 }
 
-// A band above the rows, one line per vault. The host wraps every JS sidebar
-// in one scroll view, so the band scrolls with the list; it stays in view
-// while the list fits.
+// The account line turns red when the active account is the last one with
+// room: no other enabled account is below claude-swap's switch lines, so an
+// auto-switch has nowhere left to go.
+const accountColor = (a) => (a.last ? C.error : C.secondary);
+
+// The runtime has no fit-to-width container, so whether the reset part fits
+// after the usage is judged by length: past this many characters (about the
+// width of the default sidebar at the widget font) it moves to its own line.
+const ACCOUNT_LINE_MAX_CHARS = 32;
+
+// The soonest weekly reset among the enabled accounts, and the combined
+// points it frees, e.g. "+33% Dec 10".
+const resetText = (a) => (a.nextReset ? "+" + a.nextReset.freesPct + "% " + a.nextReset.date : "");
+
+// The Claude account Claude Code is signed in as: its email, its weekly
+// usage, the combined weekly usage of all enabled accounts in parentheses,
+// and the next reset. Display only: a tap does nothing.
+function accountWidget(a) {
+  const usage = (a.weeklyPct == null ? "" : a.weeklyPct + "%") +
+    (a.combinedPct == null ? "" : " (" + a.combinedPct + "%)");
+  const reset = resetText(a);
+  const resetInline = reset !== "" &&
+    (a.email + " " + usage + " \u00b7 " + reset).length <= ACCOUNT_LINE_MAX_CHARS;
+  const line = HStack({ spacing: 0 }, [
+    Image("person.crop.circle.fill")
+      .font(M.widgetIconFontSize).color(accountColor(a))
+      .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
+    Gap(M.widgetIconGap),
+    Text(a.email).font(M.widgetFontSize).weight("semibold").color(accountColor(a))
+      .lineLimit(1).truncation("middle"),
+    usage === "" ? null : Group([
+      Gap(M.widgetIconGap),
+      Text(usage).font(M.widgetFontSize).monospaced().color(accountColor(a))
+        .lineLimit(1).fixedSize("horizontal"),
+    ]),
+    resetInline ? Group([
+      Gap(M.widgetIconGap),
+      Text("\u00b7 " + reset).font(M.widgetFontSize).monospaced().color("tertiary")
+        .lineLimit(1).fixedSize("horizontal"),
+    ]) : null,
+    Spacer({ minLength: 0 }),
+  ].filter(Boolean)).frame({ maxWidth: "infinity", height: M.widgetLineHeight });
+  if (reset === "" || resetInline) return line;
+  // The reset on its own dim line, aligned under the email.
+  return VStack({ spacing: M.widgetLineSpacing, alignment: "leading" }, [
+    line,
+    HStack({ spacing: 0 }, [
+      Gap(M.widgetIconSide + M.widgetIconGap),
+      Text(reset).font(M.widgetFontSize).monospaced().color("tertiary")
+        .lineLimit(1).truncation("tail"),
+      Spacer({ minLength: 0 }),
+    ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight }),
+  ]);
+}
+
+// A band above the rows: the Claude account, then one line per vault. The host
+// wraps every JS sidebar in one scroll view, so the band scrolls with the list;
+// it stays in view while the list fits.
 function widgetBand() {
-  const vaults = WIDGET_STATE?.vaults ?? [];
-  if (vaults.length === 0) return null;
-  return VStack({ spacing: M.widgetLineSpacing }, vaults.map(vaultWidget))
+  const account = WIDGET_STATE?.account;
+  const lines = [account ? accountWidget(account) : null]
+    .concat((WIDGET_STATE?.vaults ?? []).map(vaultWidget)).filter(Boolean);
+  if (lines.length === 0) return null;
+  return VStack({ spacing: M.widgetLineSpacing }, lines)
     .paddingLeading(M.rowPaddingLeading)
     .paddingTrailing(M.rowPaddingTrailing)
     .paddingTop(M.widgetPaddingTop)

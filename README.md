@@ -6,8 +6,9 @@ This fork of [312-dev/cmux-sidebar-template](https://github.com/312-dev/cmux-sid
 - A clear gap (`M.railGlyphGap`, 6pt) between the color rail and the status glyph. The glyph slot is always reserved, so titles line up.
 - A spinner before the title while an agent works, and a bell after the title while it waits on input, with an amber wash on that row. Idle and finished rows draw no glyph; unseen output is a faint hollow dot. The spinner is the `progress.indicator` symbol turned on each data tick (about once a second), because a sidebar has no timers.
 - The unread count badge stays at the trailing edge in compact mode, where the built-in hides it.
+- A plain click on an unread row marks it read as it selects it. Cmd- and Shift-clicks leave it unread.
 - The `summary` and `last` notes under the title, drawn like the built-in's status pills. The hooks write them with `cmux-sidebar-note` (Grayson's dotfiles) into the workspace's progress label, since a custom sidebar can't read `cmux set-status`; `last` falls back to the last prompt time.
-- A sandbroker band above the rows: one line per vault, a lock glyph, and for an unlocked vault the time it relocks (amber under 60 minutes, red under 15). Tapping a gated vault opens a workspace running `sudo sandbroker unlock` or `lock`.
+- A band above the rows. First the Claude account Claude Code is signed in as, from claude-swap's files: its 7-day usage, the combined 7-day usage of all enabled accounts in parentheses, and the soonest weekly reset of any account with the combined points it frees (`+33% Dec 10`, on its own dim line when the line would be too long). The line turns red when no other account has room to switch to. Then sandbroker: one line per vault, a lock glyph, and for an unlocked vault the time it relocks (amber under 60 minutes, red under 15). Tapping a gated vault opens a workspace running `sudo sandbroker unlock` or `lock`.
 
 ![Built-in sidebar on the left, this fork on the right](screenshots/grayson-side-by-side.png)
 
@@ -17,7 +18,7 @@ Agent status, the spinner, the bell and the wash come from `agents[]` in cmux's 
 
 ### Install
 
-The sandbroker state can't reach a custom sidebar through cmux's data, so the installed file is generated: `cmux-sidebar-build` (Grayson's dotfiles, `scripts/.local/bin`) copies `sidebar.js` to `~/.config/cmux/sidebars/grayson.js` with the `@widget-state` line filled in, and cmux hot-reloads it. The launchd agent `com.grayson.cmux-sidebar-build` reruns it every 60 seconds and when `sidebar.js` is saved. Run from the repo directly, the band is hidden.
+The account and sandbroker state can't reach a custom sidebar through cmux's data, so the installed file is generated: `cmux-sidebar-build` (Grayson's dotfiles, `scripts/.local/bin`) copies `sidebar.js` to `~/.config/cmux/sidebars/grayson.js` with the `@widget-state` line filled in, and cmux hot-reloads it. The launchd agent `com.grayson.cmux-sidebar-build` reruns it every 60 seconds and when `sidebar.js` is saved. Run from the repo directly, the band is hidden.
 
 Select it from the sidebar toggle button's right-click menu, or with `cmux sidebar select grayson`.
 
