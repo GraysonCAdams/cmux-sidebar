@@ -113,6 +113,13 @@ const M = {
   unseenDotSize: 7,
   // Personal: gap above the last-activity time under the title.
   timeLineSpacing: 1,
+  // Personal: the widget band above the rows.
+  widgetFontSize: 10,
+  widgetIconFontSize: 10,
+  widgetIconSide: 12,
+  widgetIconGap: 3,
+  widgetSpacing: 12,
+  widgetPaddingVertical: 4,
   compactGlyphTitleSpacing: 5,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
   descriptionFontSize: 10.5,
@@ -1072,9 +1079,87 @@ function groupEditRow(groupId) {
     .fixed();
 }
 
+// --- widgets (personal) -----------------------------------------------------------------
+// State from outside cmux. A custom sidebar cannot run processes or read files,
+// and its data context carries only cmux's own state, so cmux-sidebar-build (in
+// Grayson's dotfiles) writes the installed copy of this file with the line
+// below replaced by the current state; cmux hot-reloads the file when it
+// changes. Run from the repo directly, the line stays null and the widget band
+// is hidden. Shape:
+//   { gate: "<path to sandbroker-gate>",
+//     vaults: [{ name, state: "locked"|"unlocked"|"down"|"unknown", until }] }
+// `until` is the epoch second an unlock expires. Vaults with no unlock gate
+// are left out.
+const WIDGET_STATE = null; // @widget-state
+
+// Minutes a tap unlocks a vault for (sandbroker allows 1 to 480).
+const UNLOCK_MINUTES = 480;
+
+const nowEpoch = () => data.clock()?.epoch ?? Math.floor(Date.now() / 1000);
+
+// The effective state: an unlock past its `until` reads as locked without
+// waiting for the next build.
+function vaultState(v) {
+  if (v.state === "unlocked" && v.until && v.until <= nowEpoch()) return "locked";
+  return v.state;
+}
+
+function minutesLeft(v) {
+  return Math.max(1, Math.ceil(((v.until ?? 0) - nowEpoch()) / 60));
+}
+
+// Opens a focused workspace running sandbroker-gate, which runs the sudo
+// command (Grayson types his password there), rebuilds this file so the
+// indicator updates, and closes the workspace on success.
+function runGate(action, vault) {
+  if (!WIDGET_STATE?.gate) return;
+  const minutes = action === "unlock" ? " " + UNLOCK_MINUTES : "";
+  cmux("workspace.create", {
+    title: (action === "unlock" ? "Unlock " : "Lock ") + vault,
+    initial_command: WIDGET_STATE.gate + " " + action + " " + vault + minutes,
+    focus: true,
+  });
+}
+
+function vaultWidget(v) {
+  const st = () => vaultState(v);
+  const tint = () => (st() === "unlocked" ? C.needsInput : (st() === "locked" ? C.secondary : C.error));
+  return HStack({ spacing: 0 }, [
+    Image(() => (st() === "unlocked" ? "lock.open.fill" : (st() === "locked" ? "lock.fill" : "exclamationmark.lock.fill")))
+      .font(M.widgetIconFontSize).color(tint)
+      .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
+    Gap(M.widgetIconGap),
+    Text(v.name).font(M.widgetFontSize).weight("semibold").color(C.secondary),
+    Gap(M.widgetIconGap),
+    Text(() => (st() === "unlocked" ? minutesLeft(v) + "m" : (st() === "locked" ? "locked" : st())))
+      .font(M.widgetFontSize).monospaced().color(tint),
+  ])
+    .cursor("pointer")
+    .onTap(() => runGate(st() === "unlocked" ? "lock" : "unlock", v.name))
+    .contextMenu([
+      Button("Unlock " + v.name + " for " + UNLOCK_MINUTES + " min", () => runGate("unlock", v.name)),
+      Button("Lock " + v.name, () => runGate("lock", v.name)),
+    ]);
+}
+
+// A band above the rows. The host wraps every JS sidebar in one scroll view,
+// so the band scrolls with the list; it stays in view while the list fits.
+function widgetBand() {
+  const vaults = WIDGET_STATE?.vaults ?? [];
+  if (vaults.length === 0) return null;
+  return HStack({ spacing: M.widgetSpacing }, [
+    ...vaults.map(vaultWidget),
+    Spacer({ minLength: 0 }),
+  ])
+    .paddingLeading(M.rowPaddingLeading)
+    .paddingVertical(M.widgetPaddingVertical)
+    .frame({ maxWidth: "infinity" });
+}
+
 // --- root -------------------------------------------------------------------------------
 sidebar(() =>
   VStack({ spacing: 0 }, [
+    widgetBand(),
     Reorderable(
       { items: flatEntries, key: (e) => e.id, spacing: M.rowSpacing, onMove: handleMove },
       (e) => {
@@ -1086,5 +1171,5 @@ sidebar(() =>
         return entry.editField ? workspaceEditRow(w, e, entry.editField) : workspaceRow(w, e);
       }
     ),
-  ]).paddingTop(M.listTopCorrection)
+  ].filter(Boolean)).paddingTop(M.listTopCorrection)
 );
