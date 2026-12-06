@@ -112,8 +112,10 @@ const M = {
   bellFontSize: 10,
   bellTitleGap: 4,
   unseenDotSize: 7,
-  // Personal: gap above the last-activity time under the title.
-  timeLineSpacing: 1,
+  // Personal: note lines under the title (built-in status pill sizes).
+  noteLineSpacing: 2,
+  noteIconFontSize: 8,
+  noteIconGap: 3,
   // Personal: the widget band above the rows.
   widgetFontSize: 10,
   widgetIconFontSize: 10,
@@ -517,6 +519,17 @@ function leadingKind(w) {
 }
 const titleBell = (w) => compactKind(w) === "needsInput";
 
+// Personal: a working agent (with or without running subagents) gets a
+// spinner in the leading slot. A custom sidebar has no timers and its data
+// ticks about once a second, so the spinner is the progress.indicator symbol
+// turned SPINNER_DEGREES_PER_TICK further on each clock tick; .rotation()
+// springs between the angles, which reads as a slow spin. Counting from the
+// load time keeps the angles small.
+const spinnerKind = (k) => k === "running" || k === "subagents";
+const SPINNER_DEGREES_PER_TICK = 120;
+const SPINNER_EPOCH0 = Math.floor(Date.now() / 1000);
+const spinnerAngle = () => ((data.clock()?.epoch ?? SPINNER_EPOCH0) - SPINNER_EPOCH0) * SPINNER_DEGREES_PER_TICK;
+
 const agentRunning = (w) => SETTINGS.showAgentActivity && (w?.agents ?? []).some((a) => a.status === "working");
 
 // --- drop resolution -----------------------------------------------------------------
@@ -625,13 +638,44 @@ function If(cond, build) {
   return ForEach({ items: () => (cond() ? [true] : []), key: () => "on" }, () => build());
 }
 
-// Local HH:MM:SS for an epoch in seconds, the format of the last-message clock
-// in Grayson's Claude Code status line.
-function clockTime(epoch) {
-  if (!epoch) return "";
+// Personal: per-workspace notes written by cmux-sidebar-note (Grayson's
+// dotfiles). A custom sidebar cannot read `cmux set-status` entries, so the
+// notes travel in the workspace's progress label, which the built-in sidebar
+// does not draw with sidebar.showProgress off:
+//   notes:summary=<percent-encoded>&last=<percent-encoded>
+function notesOf(w) {
+  const label = w?.progress?.label ?? "";
+  if (!label.startsWith("notes:")) return {};
+  const out = {};
+  for (const part of label.slice("notes:".length).split("&")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    try {
+      out[decodeURIComponent(part.slice(0, eq))] = decodeURIComponent(part.slice(eq + 1));
+    } catch (e) {
+      // A malformed pair is skipped; the rest still show.
+    }
+  }
+  return out;
+}
+
+// Symbols match the --icon the hooks gave the built-in pills.
+const NOTE_ICONS = { summary: "text.bubble", last: "clock" };
+const NOTE_ORDER = ["summary", "last"];
+
+// Local "9:54 AM", the format the hooks write into the `last` note.
+function shortClock(epoch) {
   const d = new Date(epoch * 1000);
-  const two = (n) => String(n).padStart(2, "0");
-  return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+  const h = d.getHours();
+  return ((h + 11) % 12 + 1) + ":" + String(d.getMinutes()).padStart(2, "0") + (h < 12 ? " AM" : " PM");
+}
+
+// The note lines for one row: summary, then last, then any other keys.
+function noteLines(w) {
+  const notes = notesOf(w);
+  if (!notes.last && w?.latestAt) notes.last = shortClock(w.latestAt);
+  const keys = [...NOTE_ORDER.filter((k) => notes[k]), ...Object.keys(notes).filter((k) => !NOTE_ORDER.includes(k) && notes[k])];
+  return keys.map((key) => ({ key, text: notes[key], icon: NOTE_ICONS[key] ?? null }));
 }
 
 function homeShortened(path) {
@@ -782,11 +826,13 @@ function workspaceRow(w, entry) {
       Gap(M.titleRowSpacing),
     ])),
     // Compact agent status glyph (sidebar.compactAgentStatus).
-    // Unseen output is a faint hollow dot rather than the built-in's blue one.
+    // Personal: a spinner while an agent works, a faint hollow dot for unseen
+    // output (the built-in draws a pulsing dot and a blue dot).
     If(glyphShown, () => Group([
-      Image(() => (lead() === "unseen" ? "circle" : (glyphSymbol(lead()) ?? "circle")))
-        .font(() => (lead() === "unseen" ? M.unseenDotSize : glyphSize(lead())))
-        .color(() => (lead() === "unseen" ? (sel() ? C.selected60 : C.unseenFaint) : glyphColor(lead(), sel())))
+      Image(() => (spinnerKind(lead()) ? "progress.indicator" : "circle"))
+        .font(() => (spinnerKind(lead()) ? M.compactGlyphFontSize : M.unseenDotSize))
+        .color(() => (sel() ? C.selected60 : (spinnerKind(lead()) ? C.secondary : C.unseenFaint)))
+        .rotation(() => (spinnerKind(lead()) ? spinnerAngle() : 0))
         .opacity(() => (lead() ? 1 : 0))
         .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize }),
       Gap(M.compactGlyphTitleSpacing),
@@ -828,14 +874,22 @@ function workspaceRow(w, entry) {
 
   const details = VStack({ spacing: 0 }, [
     titleLine,
-    // Personal: when the last prompt was submitted (latestAt), lined up with
-    // the title text.
-    If(() => !!w()?.latestAt, () =>
-      Text(() => clockTime(w()?.latestAt))
-        .font(M.detailFontSize).monospaced()
-        .color(sec(C.selected75))
-        .lineLimit(1)
-        .paddingTop(M.timeLineSpacing)
+    // Personal: the notes the Claude Code hooks set with cmux-sidebar-note,
+    // drawn like the built-in's status pills (an 8 pt symbol and 10 pt text),
+    // lined up with the title text. `last` falls back to the last prompt
+    // time (latestAt) when no note has been set.
+    ForEach({ items: () => noteLines(w()), key: (n) => n.key }, (n) =>
+      HStack({ spacing: 0 }, [
+        If(() => !!n()?.icon, () => Group([
+          Image(() => n()?.icon ?? "circle").font(M.noteIconFontSize).weight("medium").color(sec(C.selected84))
+            .frame({ width: M.noteIconFontSize, height: M.noteIconFontSize }),
+          Gap(M.noteIconGap),
+        ])),
+        Text(() => n()?.text ?? "").font(M.detailFontSize).color(sec(C.selected84))
+          .lineLimit(1).truncation("tail"),
+        Spacer({ minLength: 0 }),
+      ])
+        .paddingTop(M.noteLineSpacing)
         .paddingLeading(() => (glyphShown() ? M.compactGlyphFontSize + M.compactGlyphTitleSpacing : 0) + M.textFieldInset)
         .frame({ maxWidth: "infinity" })),
     SETTINGS.showWorkspaceDescription

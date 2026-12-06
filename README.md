@@ -4,16 +4,16 @@ This fork of [312-dev/cmux-sidebar-template](https://github.com/312-dev/cmux-sid
 
 - `SETTINGS` match his `cmux.json`: compact agent status, trailing badge and spinner, every detail line off.
 - A clear gap (`M.railGlyphGap`, 6pt) between the color rail and the status glyph. The glyph slot is always reserved, so titles line up.
-- A bell after the title while an agent waits on input, with an amber wash on that row. Idle and finished rows draw no glyph; unseen output is a faint hollow dot.
+- A spinner before the title while an agent works, and a bell after the title while it waits on input, with an amber wash on that row. Idle and finished rows draw no glyph; unseen output is a faint hollow dot. The spinner is the `progress.indicator` symbol turned on each data tick (about once a second), because a sidebar has no timers.
 - The unread count badge stays at the trailing edge in compact mode, where the built-in hides it.
-- The time of the last submitted prompt (`latestAt`) under the title, as HH:MM:SS.
+- The `summary` and `last` notes under the title, drawn like the built-in's status pills. The hooks write them with `cmux-sidebar-note` (Grayson's dotfiles) into the workspace's progress label, since a custom sidebar can't read `cmux set-status`; `last` falls back to the last prompt time.
 - A sandbroker band above the rows: one line per vault, a lock glyph, and for an unlocked vault the time it relocks (amber under 60 minutes, red under 15). Tapping a gated vault opens a workspace running `sudo sandbroker unlock` or `lock`.
 
 ![Built-in sidebar on the left, this fork on the right](screenshots/grayson-side-by-side.png)
 
 The screenshot overlays mock agent state on test workspaces to show the bell, wash, dot and times, and it predates the one-line-per-vault band (it shows `Dev` and `Prod 5:44 PM` on one line).
 
-Agent status, the bell, the wash and the prompt time come from `agents[]` and `latestAt` in cmux's sidebar data. cmux fills those only for chats its own hooks see, so chats started outside cmux's `claude` wrapper show none of them.
+Agent status, the spinner, the bell and the wash come from `agents[]` in cmux's sidebar data, which cmux fills from its Claude Code hook events. Grayson's hooks forward those events for his dtach chats too.
 
 ### Install
 
