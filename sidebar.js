@@ -123,7 +123,11 @@ const M = {
   widgetIconGap: 3,
   widgetLineSpacing: 2,
   widgetLineHeight: 14,
-  widgetPaddingVertical: 4,
+  // The band's first line starts where a row's title would (rowPaddingVertical
+  // below the list top), clear of the titlebar buttons, and keeps the same gap
+  // above the first row.
+  widgetPaddingTop: 8,
+  widgetPaddingBottom: 8,
   compactGlyphTitleSpacing: 5,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
   descriptionFontSize: 10.5,
@@ -1253,7 +1257,8 @@ function widgetBand() {
   return VStack({ spacing: M.widgetLineSpacing }, vaults.map(vaultWidget))
     .paddingLeading(M.rowPaddingLeading)
     .paddingTrailing(M.rowPaddingTrailing)
-    .paddingVertical(M.widgetPaddingVertical)
+    .paddingTop(M.widgetPaddingTop)
+    .paddingBottom(M.widgetPaddingBottom)
     .frame({ maxWidth: "infinity" });
 }
 
