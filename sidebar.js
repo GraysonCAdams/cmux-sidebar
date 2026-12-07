@@ -269,7 +269,7 @@ function setOrderOverride(ids) {
 function visibleWorkspaces() {
   closeTick();
   orderTick();
-  let ws = (data.workspaces() ?? []).filter((w) => w.title !== DISMISS_TITLE);
+  let ws = (data.workspaces() ?? []).filter((w) => !HIDDEN_TITLES.includes(w.title));
   for (const id of Array.from(closedOverride)) {
     if (!ws.some((w) => w.id === id)) closedOverride.delete(id);
   }
@@ -689,6 +689,8 @@ function shortClock(epoch) {
 // forgets. Run from the repo directly (no widget state), only the memory hides
 // it.
 const DISMISS_TITLE = "cmux-sidebar-dismiss";
+// Titles of the hidden helper workspaces the sidebar opens; never shown as rows.
+const HIDDEN_TITLES = [DISMISS_TITLE, "cmux-sidebar-agent-window"];
 const dismissedSummary = new Map();
 const [dismissTick, setDismissTick] = signal(0);
 
@@ -1183,6 +1185,7 @@ function groupEditRow(groupId) {
 //   { gate: "<path to sandbroker-gate>",
 //     groupChat: "<path to claude-group-chat>",
 //     dismiss: "<path to cmux-sidebar-dismiss>",
+//     agentWindow: "<path to agent-window>",
 //     account: { label, weeklyPct, combinedPct, last,
 //                nextReset: { date, freesPct } | null,
 //                trend: { arrow: "flat"|"rise"|"steep", dry, emptyAt } | null,
@@ -1393,13 +1396,38 @@ function accountWidget(a) {
   ]);
 }
 
-// A band above the rows: the Claude account, then one line per vault. The host
+// Personal: "Agent window" brings the Playwright agent window (which lives on a
+// virtual display nobody looks at) onto the main screen, focused. A tap opens
+// a hidden, unfocused workspace that runs `agent-window front` and closes
+// itself, the same pattern as dismissSummary; a failure rings a cmux
+// notification.
+function agentWindowWidget() {
+  if (!WIDGET_STATE?.agentWindow) return null;
+  const tap = () => cmux("workspace.create", {
+    title: HIDDEN_TITLES[1],
+    initial_command: "'" + WIDGET_STATE.agentWindow + "' front >/dev/null 2>&1 || cmux notify --title 'Agent window' --body 'agent-window front failed'; cmux close-workspace --workspace \"$CMUX_WORKSPACE_ID\"",
+    focus: false,
+  });
+  return HStack({ spacing: 0 }, [
+    Image("macwindow").font(M.widgetIconFontSize).color(C.secondary)
+      .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
+    Gap(M.widgetIconGap),
+    Text("Agent window \u2197").font(M.widgetFontSize).weight("semibold").color(C.secondary)
+      .lineLimit(1).truncation("tail"),
+    Spacer({ minLength: 0 }),
+  ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight })
+    .cursor("pointer")
+    .onTap(tap);
+}
+
+// A band above the rows: the Claude account, then one line per vault, then
+// the agent window line. The host
 // wraps every JS sidebar in one scroll view, so the band scrolls with the list;
 // it stays in view while the list fits.
 function widgetBand() {
   const account = WIDGET_STATE?.account;
   const lines = [account ? accountWidget(account) : null]
-    .concat((WIDGET_STATE?.vaults ?? []).map(vaultWidget)).filter(Boolean);
+    .concat((WIDGET_STATE?.vaults ?? []).map(vaultWidget), [agentWindowWidget()]).filter(Boolean);
   if (lines.length === 0) return null;
   return VStack({ spacing: M.widgetLineSpacing }, lines)
     .paddingLeading(M.rowPaddingLeading)
