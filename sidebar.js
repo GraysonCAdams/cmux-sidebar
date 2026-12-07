@@ -1107,9 +1107,9 @@ function groupHeader(groupId) {
     Spacer({ minLength: 4 }),
     Image("plus").font(M.headerPlusFontSize).weight("medium").color(C.secondary)
       .frame({ width: M.headerPlusFrame, height: M.headerPlusFrame })
-      .help("New workspace in group")
+      .help("New chat in group")
       .showOnHover()
-      .onTap(() => cmux("workspace.group.new_workspace", { group_id: groupId })),
+      .onTap(() => newGroupChat(g())),
   ])
     .paddingTrailing(M.headerPaddingTrailing)
     .paddingVertical(M.headerPaddingVertical)
@@ -1119,7 +1119,7 @@ function groupHeader(groupId) {
     .frame({ maxWidth: "infinity" })
     .fixed()
     .block("h:" + groupId)
-    .onTap(() => { clearMultiSelect(); newGroupChat(g()); })
+    .onTap(() => { clearMultiSelect(); toggleCollapse(g()); })
     .contextMenu([
       Button("New Workspace in Group", () => cmux("workspace.group.new_workspace", { group_id: groupId })),
       Divider(),
@@ -1258,14 +1258,15 @@ function runGate(action, vault) {
   });
 }
 
-// Personal: a click on a group header starts a new Claude chat at the end of
-// that group: cmux makes the workspace there, focused, and its terminal runs
+// Personal: the hover "+" on a group header starts a new Claude chat at the end
+// of that group: cmux makes the workspace there, focused, and its terminal runs
 // claude-group-chat, which starts the chat under dtach and attaches to it. Run
-// from the repo directly (no widget state), the click selects the group's
-// anchor, as the built-in does.
+// from the repo directly (no widget state), it makes a plain workspace in the
+// group, as the built-in does. A click on the header itself collapses or
+// expands the group, like its chevron.
 function newGroupChat(group) {
   if (!group) return;
-  if (!WIDGET_STATE?.groupChat) { selectWorkspace(group.anchorId); return; }
+  if (!WIDGET_STATE?.groupChat) { cmux("workspace.group.new_workspace", { group_id: group.id }); return; }
   cmux("workspace.create", {
     group_id: group.id,
     group_placement: "end",
