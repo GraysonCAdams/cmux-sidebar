@@ -190,6 +190,8 @@ const C = {
   unseenFaint: DARK ? "#FFFFFF66" : "#00000059",
   // Personal: wash on a row whose agent waits on input (needsInput at 12%).
   needsInputTint: "#FAB00A1F",
+  // Personal: wash on a row its agent highlighted (decision at 22%).
+  highlightTint: "#DA702C38",
   error: DARK ? "#FF453A" : "#FF3B30", // systemRed
   merged: DARK ? "#BF5AF2" : "#AF52DE", // systemPurple
 };
@@ -671,8 +673,9 @@ function notesOf(w) {
 }
 
 // Symbols match the --icon the hooks gave the built-in pills.
-const NOTE_ICONS = { summary: "text.bubble", last: "clock" };
-const NOTE_ORDER = ["summary", "last"];
+const NOTE_ICONS = { summary: "text.bubble", last: "clock", highlight: "flag.fill" };
+// Personal: a highlight's reason leads, above the summary.
+const NOTE_ORDER = ["highlight", "summary", "last"];
 
 // Local "9:54 AM", the format the hooks write into the `last` note.
 function shortClock(epoch) {
@@ -731,6 +734,12 @@ function homeShortened(path) {
 // cannot space a framed glyph or a filled badge from its neighbor.
 function Gap(width) {
   return Rectangle().fill("clear").frame({ width, height: 1 });
+}
+
+// Personal: true while the chat's agent has highlighted it (pinned-answers'
+// highlight_chat, via the `highlight` note cmux-sidebar-decisions writes).
+function isHighlighted(w) {
+  return !!notesOf(w).highlight;
 }
 
 // Personal: the chat's open decisions, from the `decisions` note that
@@ -858,8 +867,10 @@ function workspaceRow(w, entry) {
   // line up whether or not a row has a glyph.
   const glyphShown = () => compact;
   const lead = () => leadingKind(w());
-  // Personal: rows that need Grayson get a wash (the selection fill wins).
+  // Personal: rows that need Grayson get a wash (the selection fill wins); a
+  // row its agent highlighted gets the stronger orange one.
   const tinted = () => titleBell(w());
+  const wash = () => (isHighlighted(w()) ? C.highlightTint : (tinted() ? C.needsInputTint : null));
   // Personal: open decisions show the badge too, in place of the unread count.
   const unread = () => (w()?.unread ?? 0) > 0 || decisionsOf(w()) > 0;
   const running = () => !compact && agentRunning(w());
@@ -937,7 +948,9 @@ function workspaceRow(w, entry) {
     ForEach({ items: () => noteLines(w()), key: (n) => n.key }, (n) =>
       HStack({ spacing: 0 }, [
         If(() => !!n()?.icon, () => Group([
-          Image(() => n()?.icon ?? "circle").font(M.noteIconFontSize).weight("medium").color(sec(C.selected84))
+          // Personal: the highlight's flag in decision orange (white when selected).
+          Image(() => n()?.icon ?? "circle").font(M.noteIconFontSize).weight("medium")
+            .color(() => (sel() ? C.selected84 : (n()?.key === "highlight" ? C.decision : C.secondary)))
             .frame({ width: M.noteIconFontSize, height: M.noteIconFontSize }),
           Gap(M.noteIconGap),
         ])),
@@ -1023,8 +1036,8 @@ function workspaceRow(w, entry) {
   return HStack({ spacing: 0, alignment: "top" }, [rail, details])
     .fixedSize("vertical")
     .cornerRadius(M.rowCornerRadius)
-    .background(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : (tinted() ? C.needsInputTint : null))))
-    .hoverBackground(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : (tinted() ? C.needsInputTint : C.noWash))))
+    .background(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : wash())))
+    .hoverBackground(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : (wash() ?? C.noWash))))
     .marginLeading(() => (entry().groupId ? M.memberIndent : 0))
     .frame({ maxWidth: "infinity" })
     .block(() => (entry().groupId ? "h:" + entry().groupId : null))
