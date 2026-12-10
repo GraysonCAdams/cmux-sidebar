@@ -183,6 +183,8 @@ const C = {
   selected55: "#FFFFFF8C",
   selectedBadgeFill: "#FFFFFF40", // primary text at 25%
   needsInput: "#FAB00A", // SidebarCompactStatusGlyph.needsInputColor
+  // Personal: open decisions waiting on Grayson (pinned-answers' DECISION orange).
+  decision: "#DA702C",
   unseen: DARK ? "#0A84FF" : "#007AFF", // systemBlue
   // Personal: faint label color for the unseen-output dot.
   unseenFaint: DARK ? "#FFFFFF66" : "#00000059",
@@ -709,9 +711,11 @@ function dismissSummary(w) {
 }
 
 // The note lines for one row: summary, then last, then any other keys.
+// Personal: `decisions` is drawn as the badge, not as a line.
 function noteLines(w) {
   dismissTick();
   const notes = notesOf(w);
+  delete notes.decisions;
   if (w && notes.summary && dismissedSummary.get(w.id) === notes.summary) delete notes.summary;
   if (!notes.last && w?.latestAt) notes.last = shortClock(w.latestAt);
   const keys = [...NOTE_ORDER.filter((k) => notes[k]), ...Object.keys(notes).filter((k) => !NOTE_ORDER.includes(k) && notes[k])];
@@ -729,13 +733,24 @@ function Gap(width) {
   return Rectangle().fill("clear").frame({ width, height: 1 });
 }
 
-// Unread count badge: a 16 pt circle, accent fill (white 25% on the selected
-// row), 9 pt semibold count.
+// Personal: the chat's open decisions, from the `decisions` note that
+// cmux-sidebar-decisions writes for the pinned-answers plugin.
+function decisionsOf(w) {
+  const n = parseInt(notesOf(w).decisions ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// Count badge: a 16 pt circle, 9 pt semibold count. Personal: open decisions
+// take the badge in orange (also on the selected row); otherwise the unread
+// count, accent fill (white 25% on the selected row).
 function unreadBadge(w) {
+  const decisions = () => decisionsOf(w());
   return ZStack({}, [
     Circle({ size: M.badgeSide })
-      .fill(() => (isSelected(w()) ? C.selectedBadgeFill : (SETTINGS.notificationBadgeColorHex ?? C.accent))),
-    Text(() => String(w()?.unread ?? "")).font(M.badgeFontSize).weight("semibold").color(C.selected),
+      .fill(() => (decisions() > 0 ? C.decision
+        : isSelected(w()) ? C.selectedBadgeFill : (SETTINGS.notificationBadgeColorHex ?? C.accent))),
+    Text(() => String(decisions() > 0 ? decisions() : (w()?.unread ?? "")))
+      .font(M.badgeFontSize).weight("semibold").color(C.selected),
   ]).frame({ width: M.badgeSide, height: M.badgeSide });
 }
 
@@ -845,7 +860,8 @@ function workspaceRow(w, entry) {
   const lead = () => leadingKind(w());
   // Personal: rows that need Grayson get a wash (the selection fill wins).
   const tinted = () => titleBell(w());
-  const unread = () => (w()?.unread ?? 0) > 0;
+  // Personal: open decisions show the badge too, in place of the unread count.
+  const unread = () => (w()?.unread ?? 0) > 0 || decisionsOf(w()) > 0;
   const running = () => !compact && agentRunning(w());
   const spinnerAt = (side) => () => running() && SETTINGS.loadingSpinnerPosition === side;
   // A spinner on the same side takes the slot from the badge. Personal: the
