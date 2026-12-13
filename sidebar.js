@@ -291,10 +291,15 @@ function visibleWorkspaces() {
   return ws;
 }
 
+// The row's x and the "Close Workspace(s)" menu item are explicit closes, so
+// they pass force: without it cmux refuses any workspace with a running
+// process ("confirmation_required"), which is every dtach chat tab, and the row
+// hidden here came back at the next reload of this file. For a dtach chat a
+// close only detaches the viewer; the chat keeps running.
 function closeWorkspace(id) {
   closedOverride.add(id);
   setCloseTick(closeTick() + 1);
-  cmux("workspace.close", { workspace_id: id });
+  cmux("workspace.close", { workspace_id: id, force: true });
 }
 
 // Multi-select: Cmd-click toggles, Shift-click extends over the visible order,
