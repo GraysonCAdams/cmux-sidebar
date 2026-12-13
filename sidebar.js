@@ -302,6 +302,22 @@ function closeWorkspace(id) {
   cmux("workspace.close", { workspace_id: id, force: true });
 }
 
+// Personal: the row's x ends the chat as well as closing its workspace, where
+// "Close Workspace" in the menu only detaches it. A custom sidebar cannot run a
+// process, so a hidden, unfocused workspace runs cmux-sidebar-close, which types
+// /exit into the dtach chat (SIGTERM after 15 s), force-closes the workspace and
+// then itself. Run from the repo directly (no widget state), it closes only.
+function endAndClose(id) {
+  if (!WIDGET_STATE?.close) { closeWorkspace(id); return; }
+  closedOverride.add(id);
+  setCloseTick(closeTick() + 1);
+  cmux("workspace.create", {
+    title: HIDDEN_TITLES[2],
+    initial_command: "'" + WIDGET_STATE.close + "' " + id,
+    focus: false,
+  });
+}
+
 // Multi-select: Cmd-click toggles, Shift-click extends over the visible order,
 // a plain click clears it and selects. Menu actions apply to the selection
 // when the clicked row is part of it.
@@ -700,7 +716,7 @@ function shortClock(epoch) {
 // it.
 const DISMISS_TITLE = "cmux-sidebar-dismiss";
 // Titles of the hidden helper workspaces the sidebar opens; never shown as rows.
-const HIDDEN_TITLES = [DISMISS_TITLE, "cmux-sidebar-agent-window"];
+const HIDDEN_TITLES = [DISMISS_TITLE, "cmux-sidebar-agent-window", "cmux-sidebar-close"];
 const dismissedSummary = new Map();
 const [dismissTick, setDismissTick] = signal(0);
 
@@ -935,7 +951,7 @@ function workspaceRow(w, entry) {
       Image("xmark").font(M.closeFontSize).weight("medium").color(sec(C.selected70))
         .frame({ width: M.closeSide, height: M.closeSide })
         .showOnHover()
-        .onTap(() => closeWorkspace(w().id)),
+        .onTap(() => endAndClose(w().id)),
     ]).frame({ width: M.closeSide, height: M.closeSide }),
   ])
     // The built-in centers its badges, spinner, pin and close button on the
