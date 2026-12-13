@@ -372,6 +372,38 @@ function bulkIds(w) {
   return w ? [w.id] : [];
 }
 
+// Personal: a close that takes two or more workspaces waits for a confirm bar
+// at the top of the list (a sidebar has no dialog). The built-in asks the same
+// before "Close other tabs"; without it one row's slip in the context menu
+// closed every chat but one (2026-12-12). A single close runs at once.
+const [pendingClose, setPendingClose] = signal(null); // { text, run }
+
+function askClose(count, run) {
+  if (count < 1) return;
+  if (count === 1) { run(); return; }
+  setPendingClose({ text: "Close " + count + " workspaces?", run });
+}
+
+function closeConfirmBar() {
+  return If(() => !!pendingClose(), () => HStack({ spacing: 10 }, [
+    Text(() => pendingClose()?.text ?? "").font(M.titleFontSize).weight("semibold").lineLimit(1),
+    Spacer({ minLength: 0 }),
+    HStack({ spacing: 0 }, [Text("Cancel").font(M.titleFontSize).color(C.secondary)])
+      .cursor("pointer").onTap(() => setPendingClose(null)),
+    HStack({ spacing: 0 }, [Text("Close").font(M.titleFontSize).weight("semibold").color(C.error)])
+      .cursor("pointer").onTap(() => {
+        const p = pendingClose();
+        setPendingClose(null);
+        p?.run();
+      }),
+  ])
+    .paddingLeading(M.rowPaddingLeading)
+    .paddingTrailing(M.rowPaddingTrailing)
+    .paddingVertical(M.rowPaddingVertical)
+    .background(C.headerActive)
+    .frame({ maxWidth: "infinity" }));
+}
+
 const titleOverride = new Map();
 const [titleTick, setTitleTick] = signal(0);
 
@@ -800,6 +832,13 @@ function workspaceMenu(w, entry) {
   const multi = () => bulkIds(w()).length > 1;
   const each = (fn) => () => { for (const wid of bulkIds(w())) fn(wid); };
   const act = (action, extra) => each((wid) => cmux("workspace.action", { action, workspace_id: wid, ...(extra ?? {}) }));
+  // cmux's close_others/below/above, counted over the visible list for askClose.
+  const closeSide = (side) => () => {
+    const ids = visibleWorkspaces().map((x) => x.id);
+    const i = ids.indexOf(id());
+    const n = side === "others" ? ids.length - 1 : side === "below" ? ids.length - 1 - i : i;
+    askClose(n, act("close_" + side));
+  };
   const label = (many, one) => () => (multi() ? many : one);
   const notAnchor = () => !isAnchor(w());
   return [
@@ -847,12 +886,17 @@ function workspaceMenu(w, entry) {
     Button("Move to Top", act("move_top")),
     Divider(),
     Button(label("Close Workspaces", "Close Workspace"), () => {
-      for (const wid of bulkIds(w())) closeWorkspace(wid);
-      clearMultiSelect();
+      const ids = bulkIds(w());
+      askClose(ids.length, () => {
+        for (const wid of ids) closeWorkspace(wid);
+        clearMultiSelect();
+      });
     }),
-    Button("Close Other Workspaces", act("close_others")),
-    Button("Close Workspaces Below", act("close_below")),
-    Button("Close Workspaces Above", act("close_above")),
+    Menu("Close…", [
+      Button("Close Other Workspaces", closeSide("others")),
+      Button("Close Workspaces Below", closeSide("below")),
+      Button("Close Workspaces Above", closeSide("above")),
+    ]),
     Divider(),
     If(() => (w()?.unread ?? 0) > 0, () => Button(label("Mark Workspaces as Read", "Mark Workspace as Read"), act("mark_read"))),
     If(() => !((w()?.unread ?? 0) > 0), () => Button(label("Mark Workspaces as Unread", "Mark Workspace as Unread"), act("mark_unread"))),
@@ -1491,6 +1535,7 @@ function widgetBand() {
 sidebar(() =>
   VStack({ spacing: 0 }, [
     widgetBand(),
+    closeConfirmBar(),
     Reorderable(
       { items: flatEntries, key: (e) => e.id, spacing: M.rowSpacing, onMove: handleMove },
       (e) => {

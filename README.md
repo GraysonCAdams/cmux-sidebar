@@ -80,7 +80,7 @@ The metrics (`M`) and colors (`C`) below the settings carry a comment naming whe
 | Pin glyph; pinned groups and workspaces float to the top | Replicated | |
 | Close button on hover | Replicated | |
 | Inline rename (double-click or menu), group rename | Replicated | |
-| Row menu: Pin, New Empty Group, New Group from Workspace, Move to Group, Remove from Group, Rename, Edit/Clear Description, Reconnect/Disconnect, Workspace Color + Clear, Move Up/Down/Top, Close / Close Others / Below / Above, Mark Read/Unread, Clear Latest Notification, Copy Workspace ID, Show in Finder | Replicated | Clear Latest Notification clears all of that workspace's notifications; the socket has no per-notification verb. |
+| Row menu: Pin, New Empty Group, New Group from Workspace, Move to Group, Remove from Group, Rename, Edit/Clear Description, Reconnect/Disconnect, Workspace Color + Clear, Move Up/Down/Top, Close, a Close… submenu (Others / Below / Above), Mark Read/Unread, Clear Latest Notification, Copy Workspace ID, Show in Finder | Replicated | Clear Latest Notification clears all of that workspace's notifications; the socket has no per-notification verb. A close that takes two or more workspaces asks first in a bar at the top of the list (a sidebar has no dialog). |
 | Compact agent status glyph, icon overrides, group roll-up | Partial | The error and waiting states aren't in the sidebar's data, and the pulse animation can't be drawn. |
 | Agent spinner | Partial | The native spinner, not cmux's spoke style. |
 | Drag to reorder, within and between groups; a header drags its whole group | Partial | The drop indicator is the runtime's lift animation rather than cmux's accent line. |
