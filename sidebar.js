@@ -772,6 +772,7 @@ function noteLines(w) {
   dismissTick();
   const notes = notesOf(w);
   delete notes.decisions;
+  delete notes.agent;
   if (w && notes.summary && dismissedSummary.get(w.id) === notes.summary) delete notes.summary;
   if (!notes.last && w?.latestAt) notes.last = shortClock(w.latestAt);
   const keys = [...NOTE_ORDER.filter((k) => notes[k]), ...Object.keys(notes).filter((k) => !NOTE_ORDER.includes(k) && notes[k])];
@@ -793,6 +794,15 @@ function Gap(width) {
 // highlight_chat, via the `highlight` note cmux-sidebar-decisions writes).
 function isHighlighted(w) {
   return !!notesOf(w).highlight;
+}
+
+// Personal: which agent runs the chat, from the `agent` note that codex-tab
+// and claude-attach write (`codex` or `claude`), as an SF Symbol drawn before
+// the title: a hexagon for Codex, an asterisk (Claude's spark) for Claude.
+// No note, no glyph.
+const AGENT_GLYPHS = { codex: "hexagon", claude: "asterisk" };
+function agentGlyph(w) {
+  return AGENT_GLYPHS[notesOf(w).agent] ?? null;
 }
 
 // Personal: the chat's open decisions, from the `decisions` note that
@@ -968,6 +978,14 @@ function workspaceRow(w, entry) {
         .opacity(() => (lead() ? 1 : 0))
         .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize }),
       Gap(M.compactGlyphTitleSpacing),
+    ])),
+    // Personal: the agent glyph (Codex or Claude), in the title's color.
+    If(() => !!agentGlyph(w()), () => Group([
+      Image(() => agentGlyph(w()) ?? "circle")
+        .font(M.accessoryFontSize).weight("semibold")
+        .color(sec(C.selected80))
+        .frame({ width: M.accessorySide, height: M.accessorySide }),
+      Gap(M.titleRowSpacing),
     ])),
     // The title keeps its natural width so the bell sits right after it; the
     // spacer takes the rest of the line.
