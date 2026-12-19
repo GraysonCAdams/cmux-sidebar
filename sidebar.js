@@ -133,6 +133,16 @@ const M = {
   // symbol by 2 pt a side, so 4 pt (plus the title's 2 pt inset) reads as about
   // the same space as the gap before it.
   agentGlyphTitleSpacing: 4,
+  // Personal: the orchestrator card above everything else (orchestratorRow).
+  orchestratorGlyphFontSize: 13,
+  orchestratorGlyphSide: 17,
+  orchestratorGlyphTitleSpacing: 6,
+  orchestratorTitleFontSize: 13.5,
+  orchestratorTitleLineHeight: 17,
+  orchestratorCornerRadius: 8,
+  orchestratorPaddingVertical: 9,
+  orchestratorMarginHorizontal: 6,
+  orchestratorMarginBottom: 4,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
   descriptionFontSize: 10.5,
   subtitleFontSize: 10,
@@ -458,11 +468,18 @@ const memberRowsOf = (id) => {
 };
 const isAnchor = (w) => !!w && (data.groups() ?? []).some((g) => g.anchorId === w.id);
 
+// Personal: the chat titled "orchestrator" leads every other chat. It is drawn
+// as its own card above the list (orchestratorRow) and left out of the
+// Reorderable, so it cannot be dragged, reordered, regrouped or unpinned.
+const ORCHESTRATOR_TITLE = "orchestrator";
+const isOrchestrator = (w) => !!w && (w.title ?? "").trim().toLowerCase() === ORCHESTRATOR_TITLE;
+const orchestratorWs = () => visibleWorkspaces().find(isOrchestrator) ?? null;
+
 // One flat entry list for the Reorderable: group headers (fixed) and rows.
 // A group renders at its anchor's position; pinned groups and pinned
 // ungrouped workspaces float to the top, as in the built-in list.
 const flatEntries = computed(() => {
-  const ws = visibleWorkspaces();
+  const ws = visibleWorkspaces().filter((w) => !isOrchestrator(w));
   const groups = new Map((data.groups() ?? []).map((g) => [g.id, g]));
   const ed = editing();
   const suffix = (id) => (ed && ed.id === id ? ":" + ed.field : "");
@@ -964,6 +981,15 @@ function workspaceRow(w, entry) {
   const badgeAt = (side) => () => unread() && SETTINGS.notificationBadgePosition === side && !spinnerAt(side)();
   const fg = (selColor, color) => () => (sel() ? selColor : color);
   const sec = (selColor) => fg(selColor, C.secondary);
+  // Where the title text starts, so the note lines under it start there too:
+  // the pin, the compact status slot and the agent glyph, each with its gap,
+  // then the title's own inset. (A leading badge or spinner, shown only with
+  // compact status off, is not counted.)
+  const titleIndent = () =>
+    (w()?.pinned ? M.accessorySide + M.titleRowSpacing : 0)
+    + (glyphShown() ? M.compactGlyphFontSize + M.compactGlyphTitleSpacing : 0)
+    + (agentGlyph(w()) ? M.accessorySide + M.agentGlyphTitleSpacing : 0)
+    + M.textFieldInset;
 
   const titleLine = HStack({ spacing: 0 }, [
     // Leading slot: unread badge or agent spinner, then the gap to the title.
@@ -1050,7 +1076,7 @@ function workspaceRow(w, entry) {
         Spacer({ minLength: 0 }),
       ])
         .paddingTop(M.noteLineSpacing)
-        .paddingLeading(() => (glyphShown() ? M.compactGlyphFontSize + M.compactGlyphTitleSpacing : 0) + M.textFieldInset)
+        .paddingLeading(titleIndent)
         .frame({ maxWidth: "infinity" })),
     SETTINGS.showWorkspaceDescription
       ? detailLine(() => w()?.description ?? "", { size: M.descriptionFontSize, color: sec(C.selected84), lines: 12 })
@@ -1557,10 +1583,91 @@ function widgetBand() {
     .frame({ maxWidth: "infinity" });
 }
 
+// Personal: the orchestrator card. A click selects the chat and reads it, as a
+// plain row click does. It has no menu, no drag and no rename, so it stays first.
+// Codex green marks it: a full-height rail, a light wash and a larger hexagon,
+// with the status (bell, spinner, unread badge) at the trailing edge and the
+// note lines starting under the title text.
+function orchestratorRow() {
+  const w = () => orchestratorWs();
+  const green = AGENT_COLORS.codex;
+  return If(() => !!w(), () => {
+    const sel = () => isSelected(w());
+    const lead = () => leadingKind(w());
+    const unread = () => (w()?.unread ?? 0) > 0 || decisionsOf(w()) > 0;
+    const working = () => agentRunning(w()) || spinnerKind(lead());
+    const titleIndent = M.orchestratorGlyphSide + M.orchestratorGlyphTitleSpacing;
+    const titleLine = HStack({ spacing: 0 }, [
+      Image(AGENT_GLYPHS.codex).font(M.orchestratorGlyphFontSize).weight("bold")
+        .color(() => (sel() ? C.selected : green))
+        .frame({ width: M.orchestratorGlyphSide, height: M.orchestratorGlyphSide }),
+      Gap(M.orchestratorGlyphTitleSpacing),
+      Text("Orchestrator").font(M.orchestratorTitleFontSize).weight("bold")
+        .color(() => (sel() ? C.selected : C.primary))
+        .lineLimit(1).fixedSize("horizontal")
+        .frame({ height: M.orchestratorTitleLineHeight }),
+      Spacer({ minLength: 0 }),
+      If(() => titleBell(w()), () => Group([
+        Image(() => glyphSymbol("needsInput") ?? "bell.fill").font(M.bellFontSize)
+          .color(() => (sel() ? C.selected95 : C.needsInput))
+          .frame({ width: M.closeSide, height: M.closeSide }),
+        Gap(M.noteIconGap),
+      ])),
+      If(() => working() && !titleBell(w()), () => Group([spinner(), Gap(M.noteIconGap)])),
+      If(unread, () => unreadBadge(w)),
+    ]).frame({ maxWidth: "infinity", height: M.orchestratorTitleLineHeight });
+
+    const notes = ForEach({ items: () => noteLines(w()), key: (n) => n.key }, (n) =>
+      HStack({ spacing: 0 }, [
+        If(() => !!n()?.icon, () => Group([
+          Image(() => n()?.icon ?? "circle").font(M.noteIconFontSize).weight("medium")
+            .color(() => (sel() ? C.selected84 : (n()?.key === "highlight" ? C.decision : C.secondary)))
+            .frame({ width: M.noteIconFontSize, height: M.noteIconFontSize }),
+          Gap(M.noteIconGap),
+        ])),
+        Text(() => n()?.text ?? "").font(M.detailFontSize).color(() => (sel() ? C.selected84 : C.secondary))
+          .lineLimit(1).truncation("tail"),
+        Spacer({ minLength: 0 }),
+      ])
+        .paddingTop(M.noteLineSpacing)
+        .paddingLeading(titleIndent)
+        .frame({ maxWidth: "infinity" }));
+
+    const rail = HStack({ spacing: 0 }, [
+      RoundedRectangle({ cornerRadius: M.railCornerRadius })
+        .fill(() => (sel() ? C.selected80 : green))
+        .frame({ width: M.railWidth, maxHeight: "infinity" }),
+    ])
+      .paddingVertical(M.railVerticalInset)
+      .paddingLeading(M.railInset);
+
+    return HStack({ spacing: 0, alignment: "top" }, [
+      rail,
+      VStack({ spacing: 0 }, [titleLine, notes])
+        .paddingLeading(M.railGlyphGap)
+        .paddingTrailing(M.rowPaddingTrailing)
+        .paddingVertical(M.orchestratorPaddingVertical)
+        .frame({ maxWidth: "infinity" }),
+    ])
+      .fixedSize("vertical")
+      .cornerRadius(M.orchestratorCornerRadius)
+      .background(() => (sel() ? C.accent : green + "24"))
+      .hoverBackground(() => (sel() ? C.accent : green + "38"))
+      .paddingHorizontal(M.orchestratorMarginHorizontal)
+      .paddingBottom(M.orchestratorMarginBottom)
+      .frame({ maxWidth: "infinity" })
+      .help("Orchestrator: always first; it cannot be moved or unpinned")
+      // A plain select on every click: Cmd and Shift never add it to the
+      // multi-selection, so no bulk menu action reaches it.
+      .onTap(() => handleRowClick(w(), null));
+  });
+}
+
 // --- root -------------------------------------------------------------------------------
 sidebar(() =>
   VStack({ spacing: 0 }, [
     widgetBand(),
+    orchestratorRow(),
     closeConfirmBar(),
     Reorderable(
       { items: flatEntries, key: (e) => e.id, spacing: M.rowSpacing, onMove: handleMove },
