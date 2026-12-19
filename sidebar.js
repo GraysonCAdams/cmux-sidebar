@@ -122,25 +122,48 @@ const M = {
   widgetIconSide: 12,
   widgetIconGap: 3,
   widgetLineSpacing: 4,
-  // Personal: the band's breathing room. Between the Claude and Codex meters,
-  // between a meter and its detail line, and between the usage block and the
-  // vault and agent-window lines under it.
-  usageRowSpacing: 8,
-  usageDetailGap: 2,
+  // Personal: the gap between the usage tiles and the vault lines under them.
   widgetSectionSpacing: 12,
   widgetLineHeight: 14,
-  // Personal: the Claude and Codex meter rows (usageMeter). Fixed widths keep
-  // the name, bar and percent in the same columns on both rows.
-  usageNameWidth: 38,
-  usageBarWidth: 84,
-  usageBarHeight: 4,
-  usageColumnGap: 6,
-  usagePctWidth: 28,
+  // Personal: the usage tiles (usageTile): forecast, Claude, Codex. Shaded
+  // like a sidebar row (6 pt corners), 6 pt apart, 9 pt in from top and
+  // bottom and 10 pt from the sides, 5 pt between lines.
+  usageTileSpacing: 6,
+  usageTilePaddingVertical: 9,
+  usageTilePaddingHorizontal: 10,
+  usageTileLineGap: 5,
+  usageTileBorder: 1,
+  usageHeadHeight: 15,
+  // SF Symbols draw larger than the mockup's text glyphs (✻ and ⬡ at 10.5
+  // pt, 8.5 pt of ink); these sizes give the same ink height.
+  usageGlyphFontSize: { claude: 8, codex: 7.5 },
+  usageGlyphSide: 12,
+  usageGlyphGap: 6,
+  usageNameFontSize: 11,
+  usageForecastFontSize: 11.5,
+  usageDetailFontSize: 10,
+  usageEndsFontSize: 9.5,
+  // Bars and lines under a name start under the name, past the glyph.
+  usageIndent: 18, // usageGlyphSide + usageGlyphGap
+  usageBarHeight: 6,
+  usageSubBarHeight: 3,
+  usageSubGap: 8,
+  // The forecast bar's pace tick: 2 pt wide, 3 pt past the bar at each edge.
   usageTickWidth: 2,
-  usageBarTrack: "#FFFFFF1F",
-  // Personal: room between the titlebar buttons and the band's first line,
-  // twice a row's own top padding, so the meters do not crowd the buttons.
-  widgetPaddingTop: 16,
+  usageTickHeight: 12,
+  // A bar is this many equal cells (usageBar): the runtime has no
+  // proportional width, but an HStack shares its width equally among
+  // flexible children.
+  usageBarCells: 100,
+  // Personal: room between the titlebar buttons and the band's first tile:
+  // with the host's titlebar inset and listTopCorrection, the tile starts
+  // 37 pt below the window's top, as in the approved mockup.
+  widgetPaddingTop: 13.5,
+  // Personal: in native full screen there are no titlebar buttons, so the
+  // band's first tile starts a row's top padding below the sidebar's top.
+  // The host keeps hostTitlebarInset above the content either way (31.5 pt,
+  // measured on 0.65.2), so the band pulls up through it.
+  hostTitlebarInset: 31.5,
   widgetPaddingBottom: 12,
   compactGlyphTitleSpacing: 5,
   // Personal: gap after the agent glyph. Its 13 pt frame already pads the 9 pt
@@ -221,6 +244,16 @@ const C = {
   // Personal: wash on a row its agent highlighted (decision at 22%).
   highlightTint: "#DA702C38",
   error: DARK ? "#FF453A" : "#FF3B30", // systemRed
+  // Personal: the usage tiles. Label tones at 85, 55 and 35%, a 4% tile
+  // shade, a 10% bar track, the forecast bar at 69%, and systemGreen for a
+  // refill.
+  usageText: DARK ? "#FFFFFFD9" : "#000000D9",
+  usageDim: DARK ? "#FFFFFF8C" : "#0000008C",
+  usageFaint: DARK ? "#FFFFFF59" : "#00000059",
+  usageTile: DARK ? "#FFFFFF0A" : "#0000000A",
+  usageTrack: DARK ? "#FFFFFF1A" : "#0000001A",
+  usageForecastBar: DARK ? "#FFFFFFB0" : "#000000B0",
+  refill: DARK ? "#30D158" : "#34C759",
   merged: DARK ? "#BF5AF2" : "#AF52DE", // systemPurple
 };
 
@@ -1353,35 +1386,42 @@ function groupEditRow(groupId) {
 // below replaced by the current state; cmux hot-reloads the file when it
 // changes. Run from the repo directly, the line stays null and the widget band
 // is hidden. Shape:
-//   { gate: "<path to sandbroker-gate>",
+//   { fullScreen: true|false|null,
+//     gate: "<path to sandbroker-gate>",
 //     groupChat: "<path to claude-group-chat>",
 //     dismiss: "<path to cmux-sidebar-dismiss>",
-//     account: { label, weeklyPct, combinedPct, last,
-//                nextReset: { date, freesPct } | null,
-//                trend: { arrow: "flat"|"rise"|"steep", dry, emptyAt } | null,
+//     account: { label, weeklyPct, combinedPct, counted, last,
+//                refill: { pct, at } | null, fablePct, pace,
+//                trend: { dry, outAt, emptyAt } | null,
 //                fiveHour: { pct, glyph, hot } | null } | null,
-//     codex: { weeklyPct, reset, fiveHour: { pct, glyph, hot } | null, hot,
-//              trend: { arrow, dry, emptyAt } | null } | null,
+//     codex: { weeklyPct, reset, pace, fiveHour: { pct, glyph, hot } | null, hot,
+//              trend: { dry, outAt, emptyAt } | null } | null,
+//     forecast: { runsOut, date, todayRate, keepRate, keepPct } | null,
 //     balance: { verdict: "offload"|"prefer-codex"|"throttle"|"balanced"|"unknown",
-//                codexEmpty, codexReset, claudeEmpty },
+//                takes: "claude"|"codex"|null, codexEmpty, codexReset, claudeEmpty },
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
-// `account` is the Claude account Claude Code is signed in as, from
-// claude-swap's files: a short label unique among its accounts ("g*@g*.com"),
-// its 7-day percent, the combined 7-day percent of the enabled accounts,
-// whether it is the last one below the switch lines, and the soonest 7-day
-// reset of any enabled account with usage, with the combined points that
-// reset frees, and the burn trend with the no-reset run-out date (null until
-// the build has 30 minutes of history), and a pie of the mean 5-hour usage while
-// any account is using a 5-hour window. A percent is null when cswap has no
+// `account` is the Claude side, from claude-swap's files. An account counts
+// while claude-swap still fetches its usage without error (its last fetch
+// under an hour old). label is the signed-in account's short label, unique
+// among its accounts ("g*@g*.com"), and weeklyPct its 7-day percent;
+// combinedPct is the 7-day percent over the counted accounts, last whether no
+// other counted account is below the switch lines, refill the soonest reset
+// of a counted account with usage (the points that account gets back and
+// "7 PM" today or "Dec 24"), fablePct the Fable weekly percent averaged over
+// them, pace the points an hour over the last 24 hours, and trend whether
+// that pace runs them dry before their last reset even with resets refilling
+// them (null under an hour of history). A percent is null when cswap has no
 // reading.
 // `codex` is Codex's usage from the newest rate_limits reading in its session
-// logs: its weekly percent, that window's reset date ("Dec 25"), a 5-hour pie
-// when the plan reports a 5-hour window in use, hot from 90% or once Codex
-// says a limit was reached, and the burn trend: the arrow from the last 3
-// hours of readings (seeded from Codex's session logs), the date the week's
-// room runs out at the week's average pace since the window opened, and dry
-// when that comes before the weekly reset. Null when no Codex session has a
-// reading.
+// logs: its weekly percent, that window's reset date ("Dec 25"), hot from 90%
+// or once Codex says a limit was reached, its 24-hour pace, and trend: the
+// date its room runs out at that pace working alone (emptyAt) and dry when
+// that comes before the reset. Null when no Codex session has a reading.
+// `forecast` is the pooled forecast with work balanced between the two: both
+// sides' banks drained at both paces together. runsOut when that runs dry
+// before the resets, on `date`; todayRate is the combined pace and keepRate
+// the fastest that lasts, keepPct the one as a share of the other (at most
+// 100). `balance.takes` is the side new work goes to.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
@@ -1499,160 +1539,205 @@ function vaultWidget(v) {
     ]);
 }
 
-// Where new work goes so neither agent runs out before its reset (the build's
-// balance verdict, which usage-balance prints for agents): "→ Claude" on the
-// Codex meter while Codex offloads, "→ Codex" on the Claude meter while work
-// stays off Claude, and a red "throttle" on both when both would run out.
-function balanceNote(side) {
-  const v = WIDGET_STATE?.balance?.verdict;
-  if (v === "throttle") return { text: "throttle", color: C.error };
-  if (v === "offload" && side === "codex") return { text: "\u2192 Claude", color: C.secondary };
-  if (v === "prefer-codex" && side === "claude") return { text: "\u2192 Codex", color: C.secondary };
-  return null;
+// Fixed vertical gap, for a tile line whose spacing differs from the rest.
+function VGap(height) {
+  return Rectangle().fill("clear").frame({ width: 1, height });
 }
 
-// The account line turns red when the active account is the last one with
-// room: no other enabled account is below claude-swap's switch lines, so an
-// auto-switch has nowhere left to go.
-const accountColor = (a) => (a.last ? C.error : C.secondary);
+// A full-width bar: a track at 10% with `pct` of it filled in `color`. The
+// runtime has no proportional width, so the fill is usageBarCells equal
+// cells, as many colored as the percent covers, which an HStack spreads over
+// whatever width the tile has.
+function usageBar(pct, color, height) {
+  const cells = Math.round(Math.max(0, Math.min(100, pct ?? 0)) / 100 * M.usageBarCells);
+  return ZStack({ alignment: "leading" }, [
+    RoundedRectangle({ cornerRadius: height / 2 }).fill(C.usageTrack)
+      .frame({ maxWidth: "infinity", height }),
+    cells === 0 ? null : HStack({ spacing: 0 }, Array.from({ length: M.usageBarCells }, (_, i) =>
+      Rectangle().fill(i < cells ? color : "clear").frame({ maxWidth: "infinity", height })))
+      .cornerRadius(height / 2),
+  ].filter(Boolean)).frame({ maxWidth: "infinity", height });
+}
 
-// The burn-rate arrow cmux-sidebar-build picks: flat below a week's even pace,
-// steep from 2 combined points an hour, rising in between. It is followed by
-// the date the weekly room would run out with no reset, and both turn red when
-// the room is predicted to run out even with the resets refilling it.
-const TREND_ARROWS = { flat: "\u2192", rise: "\u2197", steep: "\u2191" };
+// One shaded tile: the lines stacked with usageTileLineGap between them (a
+// number in `lines` is a gap of its own instead), on a 4% shade or the given
+// wash with a 1 pt edge. The host already insets the band 6 pt from the
+// sidebar's leading edge, where the rows start too.
+function usageTile(lines, wash) {
+  const items = [];
+  let gap = null;
+  for (const line of lines.filter((l) => l != null)) {
+    if (typeof line === "number") { gap = line; continue; }
+    if (items.length > 0) items.push(VGap(gap ?? M.usageTileLineGap));
+    items.push(line);
+    gap = null;
+  }
+  const tile = VStack({ spacing: 0, alignment: "leading" }, items)
+    .paddingVertical(M.usageTilePaddingVertical)
+    .paddingHorizontal(M.usageTilePaddingHorizontal)
+    .frame({ maxWidth: "infinity", alignment: "leading" })
+    .cornerRadius(M.rowCornerRadius)
+    .background(wash?.fill ?? C.usageTile);
+  return wash?.edge ? tile.borderColor(wash.edge).borderWidth(M.usageTileBorder) : tile;
+}
 
-// The soonest weekly reset among the enabled accounts, and the combined
-// points it frees, e.g. "+33% Dec 10".
-const resetText = (a) => (a.nextReset ? "+" + a.nextReset.freesPct + "% " + a.nextReset.date : "");
-
-// One usage meter: the brand glyph, the name, a thin bar filled to the weekly
-// percent and the percent itself, all in fixed columns so the Claude and Codex
-// rows line up; then a dim detail line under the name. `tick` draws a 2 pt
-// mark on the bar at another percent (Claude's all-accounts total). Only the
-// numbers in trouble turn red (`hot`), never the whole row. The runtime has no
-// fit-to-width container, so the bar has a fixed width (usageBarWidth).
-function usageMeter({ glyph, glyphColor, name, pct, fill, hot, tick, detail, help }) {
-  const clamp = (n) => Math.max(0, Math.min(100, n ?? 0));
-  const bar = ZStack({ alignment: "leading" }, [
-    RoundedRectangle({ cornerRadius: M.usageBarHeight / 2 }).fill(M.usageBarTrack)
-      .frame({ width: M.usageBarWidth, height: M.usageBarHeight }),
-    pct == null ? null : RoundedRectangle({ cornerRadius: M.usageBarHeight / 2 }).fill(fill)
-      .frame({ width: Math.max(M.usageBarHeight, M.usageBarWidth * clamp(pct) / 100), height: M.usageBarHeight }),
-    tick == null ? null : HStack({ spacing: 0 }, [
-      Gap(Math.min(M.usageBarWidth - M.usageTickWidth, M.usageBarWidth * clamp(tick.pct) / 100)),
-      RoundedRectangle({ cornerRadius: 1 }).fill(tick.color)
-        .frame({ width: M.usageTickWidth, height: M.usageBarHeight + 4 }),
-      Spacer({ minLength: 0 }),
-    ]).frame({ width: M.usageBarWidth }),
-  ].filter(Boolean)).frame({ width: M.usageBarWidth, height: M.usageBarHeight + 4 });
-  const head = HStack({ spacing: 0 }, [
-    Image(glyph).font(M.widgetIconFontSize).weight("bold").color(glyphColor)
-      .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
-    Gap(M.widgetIconGap),
-    Text(name).font(M.widgetFontSize).weight("semibold").color(C.primary)
-      .lineLimit(1).frame({ width: M.usageNameWidth, alignment: "leading" }),
-    Gap(M.usageColumnGap),
-    bar,
-    Gap(M.usageColumnGap),
-    Text(pct == null ? "\u2013" : pct + "%").font(M.widgetFontSize).monospaced()
-      .color(hot ? C.error : C.secondary)
-      .lineLimit(1).frame({ width: M.usagePctWidth, alignment: "trailing" }),
+// A line of text runs, each { text, color, weight }, joined by a dim " · "
+// unless a run has `glue` (one phrase in two colors), on one line. Runs
+// truncate rather than hold their full width: a text at its natural width
+// widened the whole sidebar's content past a narrow sidebar's edge.
+function usageLine(runs, size, indent) {
+  const parts = runs.filter((r) => r && r.text);
+  return HStack({ spacing: 0 }, [
+    indent ? Gap(indent) : null,
+    ...parts.flatMap((r, i) => [
+      i === 0 || r.glue ? null : Text(" \u00b7 ").font(size).color(C.usageFaint).lineLimit(1).fixedSize("horizontal"),
+      Text(r.text).font(size).weight(r.weight ?? "regular").color(r.color ?? C.usageFaint)
+        .lineLimit(1).truncation("tail"),
+    ]).filter(Boolean),
     Spacer({ minLength: 0 }),
-  ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight });
-  const parts = detail.filter((d) => d && d.text);
-  const view = parts.length === 0 ? head : VStack({ spacing: M.usageDetailGap, alignment: "leading" }, [
-    head,
-    HStack({ spacing: 0 }, [
-      Gap(M.widgetIconSide + M.widgetIconGap),
-      ...parts.flatMap((d, i) => [
-        i === 0 ? null : Text(" \u00b7 ").font(M.widgetFontSize).monospaced().color("tertiary")
-          .lineLimit(1).fixedSize("horizontal"),
-        Text(d.text).font(M.widgetFontSize).monospaced().color(d.color ?? "tertiary")
-          .lineLimit(1).fixedSize("horizontal"),
-      ]).filter(Boolean),
+  ].filter(Boolean)).frame({ maxWidth: "infinity", height: lineHeight(size) });
+}
+
+// The line box of SF Pro at `size`, as tall as the mockup's CSS draws it
+// (about 1.15 em, measured); SwiftUI's own Text frame is a point or two
+// taller, which added up to 2 pt per tile.
+const lineHeight = (size) => Math.round(size * 1.15 * 2) / 2;
+
+// The forecast tile: when Claude and Codex run out together with work
+// balanced between them (the build's pooled forecast at both 24-hour paces).
+// When that comes before the resets, the tile is washed red: "Both run out
+// Dec 22", the share of today's pace that would last, and a bar filled to
+// that share with a red tick at its end for today's pace; under it the two
+// rates. When it lasts, the tile is the plain shade and the bar shows today's
+// pace as a share of the fastest pace that lasts.
+function forecastTile(f) {
+  const out = f.runsOut;
+  const head = out
+    ? HStack({ spacing: 0 }, [
+      Text("Both run out ").font(M.usageForecastFontSize).weight("semibold").color(C.usageText).lineLimit(1).truncation("tail"),
+      Text(f.date ?? "soon").font(M.usageForecastFontSize).weight("semibold").color(C.error).lineLimit(1)
+        .fixedSize("horizontal").layoutPriority(2),
       Spacer({ minLength: 0 }),
-    ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight }),
-  ]);
-  return help ? view.help(help) : view;
+    ]).frame({ maxWidth: "infinity", height: lineHeight(M.usageForecastFontSize) })
+    : usageLine([{ text: "Both last past reset", color: C.usageText, weight: "semibold" }], M.usageForecastFontSize);
+  const share = out ? f.keepPct : (f.keepRate > 0 ? Math.round(100 * f.todayRate / f.keepRate) : 0);
+  const bar = usageBar(share, C.usageForecastBar, M.usageBarHeight);
+  const tickGap = (M.usageTickHeight - M.usageBarHeight) / 2;
+  return usageTile([
+    head,
+    usageLine([{ text: out
+      ? "Slow to " + f.keepPct + "% of today's pace to last"
+      : "Today's pace is " + share + "% of what lasts", color: C.usageDim }], M.usageDetailFontSize),
+    out ? M.usageTileLineGap - tickGap : null,
+    out
+      ? ZStack({ alignment: "trailing" }, [
+        bar,
+        RoundedRectangle({ cornerRadius: M.usageTickWidth / 2 }).fill(C.error)
+          .frame({ width: M.usageTickWidth, height: M.usageTickHeight }),
+      ]).frame({ maxWidth: "infinity", height: M.usageTickHeight })
+      : bar,
+    out ? M.usageTileLineGap - tickGap : null,
+    HStack({ spacing: 0 }, [
+      Text(out ? "can keep " + f.keepRate + "/h" : "today " + f.todayRate + "/h")
+        .font(M.usageEndsFontSize).color(C.usageFaint).lineLimit(1).truncation("tail"),
+      Spacer({ minLength: 0 }),
+      Text(out ? "today " + f.todayRate + "/h" : "can go " + f.keepRate + "/h")
+        .font(M.usageEndsFontSize).color(C.usageFaint).lineLimit(1).truncation("tail"),
+    ]).frame({ maxWidth: "infinity", height: lineHeight(M.usageEndsFontSize) }),
+  ], out ? { fill: C.error + "14", edge: C.error + "2E" } : null);
 }
 
-// The Claude account Claude Code is signed in as, as a meter: the asterisk in
-// Claude's brand color, its weekly percent on the bar, and a tick at the
-// combined weekly usage of all enabled accounts. The detail line: "all 69%",
-// the 5-hour pie while one is in use, the next reset with the points it frees
-// ("+33% Dec 19"), then the trend arrow with the date the room runs out. The
-// percent and "all" turn red when no other account has room to switch to; the
-// arrow and date when even the resets would not refill the room in time. The
-// account's short label is the tooltip. Display only: a tap does nothing.
-function accountWidget(a) {
-  const t = a.trend;
-  const trend = t ? [TREND_ARROWS[t.arrow] ?? "", t.emptyAt ?? ""].filter(Boolean).join(" ") : "";
-  return usageMeter({
-    glyph: AGENT_GLYPHS.claude,
-    glyphColor: AGENT_COLORS.claude,
-    name: "Claude",
-    pct: a.weeklyPct,
-    fill: AGENT_COLORS.claude,
-    hot: a.last,
-    tick: a.combinedPct == null ? null : { pct: a.combinedPct, color: a.last ? C.error : C.secondary },
-    detail: [
-      a.combinedPct == null ? null : { text: "all " + a.combinedPct + "%", color: a.last ? C.error : "tertiary" },
-      a.fiveHour?.glyph ? { text: a.fiveHour.glyph, color: a.fiveHour.hot ? C.error : "tertiary" } : null,
-      { text: resetText(a) },
-      { text: trend, color: t?.dry ? C.error : "tertiary" },
-      balanceNote("claude"),
-    ],
-    help: "Signed in as " + a.label,
-  });
+// The head line of an agent tile: its glyph in its brand color, its name,
+// and the percent at the trailing edge.
+function usageHead(agent, name, pct, hot) {
+  return HStack({ spacing: 0 }, [
+    Image(AGENT_GLYPHS[agent]).font(M.usageGlyphFontSize[agent]).weight("bold").color(AGENT_COLORS[agent])
+      .frame({ width: M.usageGlyphSide, height: M.usageGlyphSide }),
+    Gap(M.usageGlyphGap),
+    Text(name).font(M.usageNameFontSize).weight("semibold").color(C.usageText).lineLimit(1),
+    Spacer({ minLength: 0 }),
+    Text(pct == null ? "\u2013" : pct + "%").font(M.usageNameFontSize).weight("semibold")
+      .color(hot ? C.error : C.usageText).lineLimit(1).fixedSize("horizontal"),
+  ]).frame({ maxWidth: "infinity", height: M.usageHeadHeight });
 }
 
-// Codex's usage, from the newest rate_limits reading in its session logs, as
-// the same meter: the hexagon in Codex's brand color and its weekly percent,
-// red from 90% or once Codex reports a limit reached. The detail line: the
-// 5-hour pie while the plan reports a 5-hour window in use, the weekly reset
-// with the points it frees ("+26% Dec 25"), then the trend arrow with the date
-// the room runs out at the current pace, both red when that comes before the
-// reset. Display only.
-function codexWidget(c) {
+// The tile that takes new work (the build's balance `takes`: the side that
+// is not short, or the one that runs out later when both are) gets a faint
+// wash and edge in its brand color.
+function takesWash(agent) {
+  const c = AGENT_COLORS[agent];
+  return WIDGET_STATE?.balance?.takes === agent ? { fill: c + "0F", edge: c + "40" } : null;
+}
+
+// Claude over all the accounts that count (claude-swap still fetches their
+// usage): the combined weekly percent and bar, a thin "Fable" bar for the
+// Fable weekly cap averaged over them, then the active account's percent,
+// red with "last with room" when no other account is below the switch lines,
+// and the next refill in green ("+99% at 7 PM"). The active account's short
+// label is the tooltip. Display only: a tap does nothing.
+function claudeTile(a) {
+  const indent = M.usageIndent;
+  const fable = a.fablePct == null ? null : HStack({ spacing: 0 }, [
+    Gap(indent),
+    Text("Fable").font(M.usageDetailFontSize).color(C.usageDim).lineLimit(1).fixedSize("horizontal"),
+    Gap(M.usageSubGap),
+    usageBar(a.fablePct, AGENT_COLORS.claude + "B3", M.usageSubBarHeight),
+    Gap(M.usageSubGap),
+    Text(a.fablePct + "%").font(M.usageDetailFontSize).color(C.usageDim).lineLimit(1).fixedSize("horizontal"),
+  ]).frame({ maxWidth: "infinity", height: lineHeight(M.usageDetailFontSize) });
+  const active = a.weeklyPct == null ? null
+    : { text: "Active " + a.weeklyPct + "%" + (a.last ? ", last with room" : ""), color: a.last ? C.error : C.usageFaint };
+  const refill = a.refill
+    ? { text: "+" + a.refill.pct + "% " + (/^[A-Z][a-z]{2} \d/.test(a.refill.at) ? "" : "at ") + a.refill.at, color: C.refill }
+    : null;
+  return usageTile([
+    usageHead("claude", "Claude", a.combinedPct, false),
+    HStack({ spacing: 0 }, [Gap(indent), usageBar(a.combinedPct, AGENT_COLORS.claude, M.usageBarHeight)]),
+    fable,
+    usageLine([active, refill], M.usageDetailFontSize, indent),
+  ], takesWash("claude")).help("Active account " + a.label);
+}
+
+// Codex's weekly percent and bar, then its reset and, at its 24-hour pace
+// with Codex working alone, when its room runs out: red when that comes
+// before the reset. Display only.
+function codexTile(c) {
   const t = c.trend;
-  const trend = t ? [TREND_ARROWS[t.arrow] ?? "", t.emptyAt ?? ""].filter(Boolean).join(" ") : "";
-  return usageMeter({
-    glyph: AGENT_GLYPHS.codex,
-    glyphColor: AGENT_COLORS.codex,
-    name: "Codex",
-    pct: c.weeklyPct,
-    fill: c.hot ? C.error : AGENT_COLORS.codex,
-    hot: c.hot,
-    tick: null,
-    detail: [
-      c.fiveHour?.glyph ? { text: c.fiveHour.glyph, color: c.fiveHour.hot ? C.error : "tertiary" } : null,
-      { text: c.reset && c.weeklyPct ? "+" + c.weeklyPct + "% " + c.reset : "" },
-      { text: trend, color: t?.dry ? C.error : "tertiary" },
-      balanceNote("codex"),
-    ],
-  });
+  const alone = !t ? null
+    : t.dry && t.emptyAt ? [{ text: "alone " }, { text: "out " + t.emptyAt, color: C.error, glue: true }]
+    : [{ text: "lasts alone", color: C.usageFaint }];
+  return usageTile([
+    usageHead("codex", "Codex", c.weeklyPct, c.hot),
+    HStack({ spacing: 0 }, [Gap(M.usageIndent), usageBar(c.weeklyPct, c.hot ? C.error : AGENT_COLORS.codex, M.usageBarHeight)]),
+    usageLine([c.reset ? { text: "Resets " + c.reset } : null, ...(alone ?? [])], M.usageDetailFontSize, M.usageIndent),
+  ], takesWash("codex"));
 }
 
-// A band above the rows: the Claude and Codex usage meters, then a gap and
-// one line per gated vault. The host
-// wraps every JS sidebar in one scroll view, so the band scrolls with the list;
-// it stays in view while the list fits.
+// A band above the rows: the forecast, Claude and Codex tiles, then a gap and
+// one line per gated vault. It clears the titlebar buttons, or sits near the
+// top in full screen (`fullScreen`, which cmux-fullscreen records and the
+// build passes on, since a sidebar cannot see window state). The host wraps every JS sidebar in one scroll
+// view, so the band scrolls with the list; it stays in view while the list
+// fits.
 function widgetBand() {
-  const account = WIDGET_STATE?.account;
-  const codex = WIDGET_STATE?.codex;
-  const usage = [account ? accountWidget(account) : null, codex ? codexWidget(codex) : null].filter(Boolean);
+  const s = WIDGET_STATE;
+  const tiles = [
+    s?.forecast ? forecastTile(s.forecast) : null,
+    s?.account ? claudeTile(s.account) : null,
+    s?.codex ? codexTile(s.codex) : null,
+  ].filter(Boolean);
   // A vault with no unlock gate ("open") never changes, so it gets no line.
-  const vaults = (WIDGET_STATE?.vaults ?? []).filter((v) => v.state !== "open").map(vaultWidget);
-  if (usage.length === 0 && vaults.length === 0) return null;
-  // Two blocks with a gap between them: usage meters, then the vaults.
+  const vaults = (s?.vaults ?? []).filter((v) => v.state !== "open").map(vaultWidget);
+  if (tiles.length === 0 && vaults.length === 0) return null;
   return VStack({ spacing: M.widgetSectionSpacing }, [
-    usage.length === 0 ? null : VStack({ spacing: M.usageRowSpacing }, usage),
-    vaults.length === 0 ? null : VStack({ spacing: M.widgetLineSpacing }, vaults),
+    tiles.length === 0 ? null : VStack({ spacing: M.usageTileSpacing }, tiles),
+    vaults.length === 0 ? null : VStack({ spacing: M.widgetLineSpacing }, vaults)
+      .paddingLeading(M.rowPaddingLeading)
+      .paddingTrailing(M.rowPaddingTrailing),
   ].filter(Boolean))
-    .paddingLeading(M.rowPaddingLeading)
-    .paddingTrailing(M.rowPaddingTrailing)
-    .paddingTop(M.widgetPaddingTop)
+    .paddingTop(s?.fullScreen
+      ? M.rowPaddingVertical - M.hostTitlebarInset - M.listTopCorrection
+      : M.widgetPaddingTop)
     .paddingBottom(M.widgetPaddingBottom)
     .frame({ maxWidth: "infinity" });
 }
