@@ -1349,7 +1349,8 @@ function groupEditRow(groupId) {
 //                nextReset: { date, freesPct } | null,
 //                trend: { arrow: "flat"|"rise"|"steep", dry, emptyAt } | null,
 //                fiveHour: { pct, glyph, hot } | null } | null,
-//     codex: { weeklyPct, reset, fiveHour: { pct, glyph, hot } | null, hot } | null,
+//     codex: { weeklyPct, reset, fiveHour: { pct, glyph, hot } | null, hot,
+//              trend: { arrow, dry, emptyAt } | null } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
 // `account` is the Claude account Claude Code is signed in as, from
 // claude-swap's files: a short label unique among its accounts ("g*@g*.com"),
@@ -1362,8 +1363,11 @@ function groupEditRow(groupId) {
 // reading.
 // `codex` is Codex's usage from the newest rate_limits reading in its session
 // logs: its weekly percent, that window's reset date ("Dec 25"), a 5-hour pie
-// when the plan reports a 5-hour window in use, and hot from 90% or once Codex
-// says a limit was reached. Null when no Codex session has a reading.
+// when the plan reports a 5-hour window in use, hot from 90% or once Codex
+// says a limit was reached, and the burn trend from the build's own readings
+// (null for the first 30 minutes): the arrow, the date the week's room runs
+// out at that pace, and dry when that comes before the weekly reset. Null when
+// no Codex session has a reading.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
@@ -1579,9 +1583,13 @@ function accountWidget(a) {
 // Codex's usage, from the newest rate_limits reading in its session logs, as
 // the same meter: the hexagon in Codex's brand color and its weekly percent,
 // red from 90% or once Codex reports a limit reached. The detail line: the
-// 5-hour pie while the plan reports a 5-hour window in use, then the weekly
-// reset with the points it frees ("+26% Dec 25"). Display only.
+// 5-hour pie while the plan reports a 5-hour window in use, the weekly reset
+// with the points it frees ("+26% Dec 25"), then the trend arrow with the date
+// the room runs out at the current pace, both red when that comes before the
+// reset. Display only.
 function codexWidget(c) {
+  const t = c.trend;
+  const trend = t ? [TREND_ARROWS[t.arrow] ?? "", t.emptyAt ?? ""].filter(Boolean).join(" ") : "";
   return usageMeter({
     glyph: AGENT_GLYPHS.codex,
     glyphColor: AGENT_COLORS.codex,
@@ -1593,6 +1601,7 @@ function codexWidget(c) {
     detail: [
       c.fiveHour?.glyph ? { text: c.fiveHour.glyph, color: c.fiveHour.hot ? C.error : "tertiary" } : null,
       { text: c.reset && c.weeklyPct ? "+" + c.weeklyPct + "% " + c.reset : "" },
+      { text: trend, color: t?.dry ? C.error : "tertiary" },
     ],
   });
 }
