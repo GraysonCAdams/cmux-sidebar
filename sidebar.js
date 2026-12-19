@@ -121,7 +121,13 @@ const M = {
   widgetIconFontSize: 10,
   widgetIconSide: 12,
   widgetIconGap: 3,
-  widgetLineSpacing: 2,
+  widgetLineSpacing: 4,
+  // Personal: the band's breathing room. Between the Claude and Codex meters,
+  // between a meter and its detail line, and between the usage block and the
+  // vault and agent-window lines under it.
+  usageRowSpacing: 8,
+  usageDetailGap: 2,
+  widgetSectionSpacing: 12,
   widgetLineHeight: 14,
   // Personal: the Claude and Codex meter rows (usageMeter). Fixed widths keep
   // the name, bar and percent in the same columns on both rows.
@@ -136,7 +142,7 @@ const M = {
   // below the list top), clear of the titlebar buttons, and keeps the same gap
   // above the first row.
   widgetPaddingTop: 8,
-  widgetPaddingBottom: 8,
+  widgetPaddingBottom: 12,
   compactGlyphTitleSpacing: 5,
   // Personal: gap after the agent glyph. Its 13 pt frame already pads the 9 pt
   // symbol by 2 pt a side, so 4 pt (plus the title's 2 pt inset) reads as about
@@ -1527,7 +1533,7 @@ function usageMeter({ glyph, glyphColor, name, pct, fill, hot, tick, detail, hel
     Spacer({ minLength: 0 }),
   ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight });
   const parts = detail.filter((d) => d && d.text);
-  const view = parts.length === 0 ? head : VStack({ spacing: 0, alignment: "leading" }, [
+  const view = parts.length === 0 ? head : VStack({ spacing: M.usageDetailGap, alignment: "leading" }, [
     head,
     HStack({ spacing: 0 }, [
       Gap(M.widgetIconSide + M.widgetIconGap),
@@ -1617,17 +1623,21 @@ function agentWindowWidget() {
     .onTap(tap);
 }
 
-// A band above the rows: the Claude account, Codex's usage, one line per vault, then
-// the agent window line. The host
+// A band above the rows: the Claude and Codex usage meters, then a gap, one
+// line per vault and the agent window line. The host
 // wraps every JS sidebar in one scroll view, so the band scrolls with the list;
 // it stays in view while the list fits.
 function widgetBand() {
   const account = WIDGET_STATE?.account;
   const codex = WIDGET_STATE?.codex;
-  const lines = [account ? accountWidget(account) : null, codex ? codexWidget(codex) : null]
-    .concat((WIDGET_STATE?.vaults ?? []).map(vaultWidget), [agentWindowWidget()]).filter(Boolean);
-  if (lines.length === 0) return null;
-  return VStack({ spacing: M.widgetLineSpacing }, lines)
+  const usage = [account ? accountWidget(account) : null, codex ? codexWidget(codex) : null].filter(Boolean);
+  const tools = (WIDGET_STATE?.vaults ?? []).map(vaultWidget).concat([agentWindowWidget()]);
+  // Two blocks with a gap between them: usage meters, then vaults and the
+  // agent window.
+  return VStack({ spacing: M.widgetSectionSpacing }, [
+    usage.length === 0 ? null : VStack({ spacing: M.usageRowSpacing }, usage),
+    VStack({ spacing: M.widgetLineSpacing }, tools),
+  ].filter(Boolean))
     .paddingLeading(M.rowPaddingLeading)
     .paddingTrailing(M.rowPaddingTrailing)
     .paddingTop(M.widgetPaddingTop)
