@@ -1345,7 +1345,6 @@ function groupEditRow(groupId) {
 //   { gate: "<path to sandbroker-gate>",
 //     groupChat: "<path to claude-group-chat>",
 //     dismiss: "<path to cmux-sidebar-dismiss>",
-//     agentWindow: "<path to agent-window>",
 //     account: { label, weeklyPct, combinedPct, last,
 //                nextReset: { date, freesPct } | null,
 //                trend: { arrow: "flat"|"rise"|"steep", dry, emptyAt } | null,
@@ -1598,32 +1597,8 @@ function codexWidget(c) {
   });
 }
 
-// Personal: "Agent window" brings the Playwright agent window (which lives on a
-// virtual display nobody looks at) onto the main screen, focused. A tap opens
-// a hidden, unfocused workspace that runs `agent-window front` and closes
-// itself, the same pattern as dismissSummary; a failure rings a cmux
-// notification.
-function agentWindowWidget() {
-  if (!WIDGET_STATE?.agentWindow) return null;
-  const tap = () => cmux("workspace.create", {
-    title: HIDDEN_TITLES[1],
-    initial_command: "'" + WIDGET_STATE.agentWindow + "' front >/dev/null 2>&1 || cmux notify --title 'Agent window' --body 'agent-window front failed'; cmux close-workspace --workspace \"$CMUX_WORKSPACE_ID\"",
-    focus: false,
-  });
-  return HStack({ spacing: 0 }, [
-    Image("macwindow").font(M.widgetIconFontSize).color(C.secondary)
-      .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
-    Gap(M.widgetIconGap),
-    Text("Agent window \u2197").font(M.widgetFontSize).weight("semibold").color(C.secondary)
-      .lineLimit(1).truncation("tail"),
-    Spacer({ minLength: 0 }),
-  ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight })
-    .cursor("pointer")
-    .onTap(tap);
-}
-
-// A band above the rows: the Claude and Codex usage meters, then a gap, one
-// line per gated vault and the agent window line. The host
+// A band above the rows: the Claude and Codex usage meters, then a gap and
+// one line per gated vault. The host
 // wraps every JS sidebar in one scroll view, so the band scrolls with the list;
 // it stays in view while the list fits.
 function widgetBand() {
@@ -1631,19 +1606,24 @@ function widgetBand() {
   const codex = WIDGET_STATE?.codex;
   const usage = [account ? accountWidget(account) : null, codex ? codexWidget(codex) : null].filter(Boolean);
   // A vault with no unlock gate ("open") never changes, so it gets no line.
-  const tools = (WIDGET_STATE?.vaults ?? []).filter((v) => v.state !== "open").map(vaultWidget)
-    .concat([agentWindowWidget()]);
-  // Two blocks with a gap between them: usage meters, then vaults and the
-  // agent window.
+  const vaults = (WIDGET_STATE?.vaults ?? []).filter((v) => v.state !== "open").map(vaultWidget);
+  if (usage.length === 0 && vaults.length === 0) return null;
+  // Two blocks with a gap between them: usage meters, then the vaults.
   return VStack({ spacing: M.widgetSectionSpacing }, [
     usage.length === 0 ? null : VStack({ spacing: M.usageRowSpacing }, usage),
-    VStack({ spacing: M.widgetLineSpacing }, tools),
+    vaults.length === 0 ? null : VStack({ spacing: M.widgetLineSpacing }, vaults),
   ].filter(Boolean))
     .paddingLeading(M.rowPaddingLeading)
     .paddingTrailing(M.rowPaddingTrailing)
     .paddingTop(M.widgetPaddingTop)
     .paddingBottom(M.widgetPaddingBottom)
     .frame({ maxWidth: "infinity" });
+}
+
+// The scheduler publishes its count independently of chat unread state.
+function outstandingCount(w) {
+  const match = /^Outstanding: ([0-9]+)$/.exec(w?.description ?? "");
+  return match ? Number(match[1]) : null;
 }
 
 // Personal: the orchestrator card. A click selects the chat and reads it, as a
@@ -1657,7 +1637,8 @@ function orchestratorRow() {
   return If(() => !!w(), () => {
     const sel = () => isSelected(w());
     const lead = () => leadingKind(w());
-    const unread = () => (w()?.unread ?? 0) > 0 || decisionsOf(w()) > 0;
+    const outstanding = () => outstandingCount(w());
+    const unread = () => outstanding() == null && ((w()?.unread ?? 0) > 0 || decisionsOf(w()) > 0);
     const working = () => agentRunning(w()) || spinnerKind(lead());
     const titleIndent = M.orchestratorGlyphSide + M.orchestratorGlyphTitleSpacing;
     const titleLine = HStack({ spacing: 0 }, [
@@ -1669,6 +1650,17 @@ function orchestratorRow() {
         .color(() => (sel() ? C.selected : C.primary))
         .lineLimit(1).fixedSize("horizontal")
         .frame({ height: M.orchestratorTitleLineHeight }),
+      If(() => outstanding() > 0, () => Group([
+        Gap(7),
+        Text(() => String(outstanding()))
+          .font(M.headerUnreadFontSize).weight("semibold")
+          .color(() => sel() ? C.selected : "#100F0F")
+          .paddingHorizontal(M.headerUnreadPadH + 1)
+          .paddingVertical(M.headerUnreadPadV)
+          .background(() => sel() ? C.selectedBadgeFill : "#50C5A8")
+          .cornerRadius(8)
+          .help("Outstanding tasks"),
+      ])),
       Spacer({ minLength: 0 }),
       If(() => titleBell(w()), () => Group([
         Image(() => glyphSymbol("needsInput") ?? "bell.fill").font(M.bellFontSize)
