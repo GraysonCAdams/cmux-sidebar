@@ -1370,10 +1370,11 @@ function groupEditRow(groupId) {
 // `codex` is Codex's usage from the newest rate_limits reading in its session
 // logs: its weekly percent, that window's reset date ("Dec 25"), a 5-hour pie
 // when the plan reports a 5-hour window in use, hot from 90% or once Codex
-// says a limit was reached, and the burn trend from the last 3 hours of
-// readings (seeded from Codex's session logs): the arrow, the date the week's room runs
-// out at that pace, and dry when that comes before the weekly reset. Null when
-// no Codex session has a reading.
+// says a limit was reached, and the burn trend: the arrow from the last 3
+// hours of readings (seeded from Codex's session logs), the date the week's
+// room runs out at the week's average pace since the window opened, and dry
+// when that comes before the weekly reset. Null when no Codex session has a
+// reading.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
