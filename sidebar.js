@@ -803,13 +803,14 @@ function dismissSummary(w) {
 
 // The note lines for one row: summary, then last, then any other keys.
 // Personal: `decisions` is drawn as the badge, not as a line; `agent` and
-// `orchestrated` are flags for the glyph and its color, never shown as text.
+// `orchestrated` are flags for the glyph and its color. The assignment is hover help.
 function noteLines(w) {
   dismissTick();
   const notes = notesOf(w);
   delete notes.decisions;
   delete notes.agent;
   delete notes.orchestrated;
+  delete notes.assignment;
   if (w && notes.summary && dismissedSummary.get(w.id) === notes.summary) delete notes.summary;
   if (!notes.last && w?.latestAt) notes.last = shortClock(w.latestAt);
   const keys = [...NOTE_ORDER.filter((k) => notes[k]), ...Object.keys(notes).filter((k) => !NOTE_ORDER.includes(k) && notes[k])];
@@ -1181,6 +1182,10 @@ function workspaceRow(w, entry) {
     .dragSet(() => (multiSel() ? "multi" : null))
     .onTap((payload) => handleRowClick(w(), payload))
     .onDoubleTap(() => setEditing({ id: w().id, field: "title" }))
+    .help(() => {
+      const notes = notesOf(w());
+      return notes.orchestrated === "1" ? notes.assignment || null : null;
+    })
     .contextMenu(workspaceMenu(w, entry));
 }
 
