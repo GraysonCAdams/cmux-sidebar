@@ -836,10 +836,14 @@ function isHighlighted(w) {
 // the title: a hexagon for Codex, an asterisk (Claude's spark) for Claude.
 // No note, no glyph.
 const AGENT_GLYPHS = { codex: "hexagon", claude: "asterisk" };
-// Personal: each glyph in its maker's brand color: Claude's terracotta, and
-// OpenAI's green for Codex. On the selected (accent-filled) row both go to the
-// title's white, where a brand color would not hold contrast.
+// Personal: managed chats share the controller's teal. Project rails stay intact.
+// Selected rows use white for contrast against the accent fill.
 const AGENT_COLORS = { codex: "#10A37F", claude: "#D97757" };
+const ORCHESTRATOR_TEAL = "#25C4CA";
+function agentColor(w) {
+  const notes = notesOf(w);
+  return notes.orchestrated === "1" ? ORCHESTRATOR_TEAL : AGENT_COLORS[notes.agent];
+}
 function agentGlyph(w) {
   return AGENT_GLYPHS[notesOf(w).agent] ?? null;
 }
@@ -1031,7 +1035,7 @@ function workspaceRow(w, entry) {
     If(() => !!agentGlyph(w()), () => Group([
       Image(() => agentGlyph(w()) ?? "circle")
         .font(M.accessoryFontSize).weight("semibold")
-        .color(() => (sel() ? C.selected80 : AGENT_COLORS[notesOf(w()).agent] ?? C.secondary))
+        .color(() => (sel() ? C.selected80 : agentColor(w()) ?? C.secondary))
         .frame({ width: M.accessorySide, height: M.accessorySide }),
       Gap(M.agentGlyphTitleSpacing),
     ])),
@@ -1637,12 +1641,11 @@ function outstandingCount(w) {
 
 // Personal: the orchestrator card. A click selects the chat and reads it, as a
 // plain row click does. It has no menu, no drag and no rename, so it stays first.
-// Codex green marks it: a full-height rail, a light wash and a larger hexagon,
+// Teal marks it: a full-height rail, a light wash and a larger hexagon,
 // with the status (bell, spinner, unread badge) at the trailing edge and the
 // note lines starting under the title text.
 function orchestratorRow() {
   const w = () => orchestratorWs();
-  const green = AGENT_COLORS.codex;
   return If(() => !!w(), () => {
     const sel = () => isSelected(w());
     const lead = () => leadingKind(w());
@@ -1652,7 +1655,7 @@ function orchestratorRow() {
     const titleIndent = M.orchestratorGlyphSide + M.orchestratorGlyphTitleSpacing;
     const titleLine = HStack({ spacing: 0 }, [
       Image(AGENT_GLYPHS.codex).font(M.orchestratorGlyphFontSize).weight("bold")
-        .color(() => (sel() ? C.selected : green))
+        .color(() => (sel() ? C.selected : ORCHESTRATOR_TEAL))
         .frame({ width: M.orchestratorGlyphSide, height: M.orchestratorGlyphSide }),
       Gap(M.orchestratorGlyphTitleSpacing),
       Text("Orchestrator").font(M.orchestratorTitleFontSize).weight("bold")
@@ -1666,7 +1669,7 @@ function orchestratorRow() {
           .color(() => sel() ? C.selected : "#100F0F")
           .paddingHorizontal(M.headerUnreadPadH + 1)
           .paddingVertical(M.headerUnreadPadV)
-          .background(() => sel() ? C.selectedBadgeFill : "#50C5A8")
+          .background(() => sel() ? C.selectedBadgeFill : ORCHESTRATOR_TEAL)
           .cornerRadius(8)
           .help("Outstanding tasks"),
       ])),
@@ -1699,7 +1702,7 @@ function orchestratorRow() {
 
     const rail = HStack({ spacing: 0 }, [
       RoundedRectangle({ cornerRadius: M.railCornerRadius })
-        .fill(() => (sel() ? C.selected80 : green))
+        .fill(() => (sel() ? C.selected80 : ORCHESTRATOR_TEAL))
         .frame({ width: M.railWidth, maxHeight: "infinity" }),
     ])
       .paddingVertical(M.railVerticalInset)
@@ -1715,8 +1718,8 @@ function orchestratorRow() {
     ])
       .fixedSize("vertical")
       .cornerRadius(M.orchestratorCornerRadius)
-      .background(() => (sel() ? C.accent : green + "24"))
-      .hoverBackground(() => (sel() ? C.accent : green + "38"))
+      .background(() => (sel() ? C.accent : ORCHESTRATOR_TEAL + "24"))
+      .hoverBackground(() => (sel() ? C.accent : ORCHESTRATOR_TEAL + "38"))
       .paddingHorizontal(M.orchestratorMarginHorizontal)
       .paddingBottom(M.orchestratorMarginBottom)
       .frame({ maxWidth: "infinity" })
