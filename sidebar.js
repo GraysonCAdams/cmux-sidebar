@@ -802,12 +802,14 @@ function dismissSummary(w) {
 }
 
 // The note lines for one row: summary, then last, then any other keys.
-// Personal: `decisions` is drawn as the badge, not as a line.
+// Personal: `decisions` is drawn as the badge, not as a line; `agent` and
+// `orchestrated` are flags for the glyph and its color, never shown as text.
 function noteLines(w) {
   dismissTick();
   const notes = notesOf(w);
   delete notes.decisions;
   delete notes.agent;
+  delete notes.orchestrated;
   if (w && notes.summary && dismissedSummary.get(w.id) === notes.summary) delete notes.summary;
   if (!notes.last && w?.latestAt) notes.last = shortClock(w.latestAt);
   const keys = [...NOTE_ORDER.filter((k) => notes[k]), ...Object.keys(notes).filter((k) => !NOTE_ORDER.includes(k) && notes[k])];
