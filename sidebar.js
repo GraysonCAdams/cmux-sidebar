@@ -129,6 +129,10 @@ const M = {
   widgetPaddingTop: 8,
   widgetPaddingBottom: 8,
   compactGlyphTitleSpacing: 5,
+  // Personal: gap after the agent glyph. Its 13 pt frame already pads the 9 pt
+  // symbol by 2 pt a side, so 4 pt (plus the title's 2 pt inset) reads as about
+  // the same space as the gap before it.
+  agentGlyphTitleSpacing: 4,
   compactDotScale: 0.6, // built-in dots draw at 60% of the symbol size
   descriptionFontSize: 10.5,
   subtitleFontSize: 10,
@@ -801,6 +805,10 @@ function isHighlighted(w) {
 // the title: a hexagon for Codex, an asterisk (Claude's spark) for Claude.
 // No note, no glyph.
 const AGENT_GLYPHS = { codex: "hexagon", claude: "asterisk" };
+// Personal: each glyph in its maker's brand color: Claude's terracotta, and
+// OpenAI's green for Codex. On the selected (accent-filled) row both go to the
+// title's white, where a brand color would not hold contrast.
+const AGENT_COLORS = { codex: "#10A37F", claude: "#D97757" };
 function agentGlyph(w) {
   return AGENT_GLYPHS[notesOf(w).agent] ?? null;
 }
@@ -979,13 +987,13 @@ function workspaceRow(w, entry) {
         .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize }),
       Gap(M.compactGlyphTitleSpacing),
     ])),
-    // Personal: the agent glyph (Codex or Claude), in the title's color.
+    // Personal: the agent glyph (Codex or Claude), in its brand color.
     If(() => !!agentGlyph(w()), () => Group([
       Image(() => agentGlyph(w()) ?? "circle")
         .font(M.accessoryFontSize).weight("semibold")
-        .color(sec(C.selected80))
+        .color(() => (sel() ? C.selected80 : AGENT_COLORS[notesOf(w()).agent] ?? C.secondary))
         .frame({ width: M.accessorySide, height: M.accessorySide }),
-      Gap(M.titleRowSpacing),
+      Gap(M.agentGlyphTitleSpacing),
     ])),
     // The title keeps its natural width so the bell sits right after it; the
     // spacer takes the rest of the line.
