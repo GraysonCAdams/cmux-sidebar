@@ -1110,6 +1110,10 @@ function workspaceRow(w, entry) {
     // 15 pt line instead of making the row taller.
     .frame({ maxWidth: "infinity", height: M.titleLineHeight });
 
+  const assignment = () => {
+    const notes = notesOf(w());
+    return notes.orchestrated === "1" ? notes.assignment || "" : "";
+  };
   const details = VStack({ spacing: 0 }, [
     titleLine,
     // Personal: the notes the Claude Code hooks set with cmux-sidebar-note,
@@ -1204,8 +1208,29 @@ function workspaceRow(w, entry) {
     .paddingVertical(M.railVerticalInset)
     .paddingLeading(M.railInset);
 
-  return HStack({ spacing: 0, alignment: "top" }, [rail, details])
-    .fixedSize("vertical")
+  // Hover changes opacity. Only the ordinary row contributes height, so
+  // the summary can cover its text without moving the next workspace.
+  return ZStack({}, [
+    HStack({ spacing: 0, alignment: "top" }, [rail, details]).fixedSize("vertical"),
+    If(() => !!assignment(), () =>
+      VStack({ spacing: 0 }, [
+        HStack({ spacing: 0 }, [
+          // Give even a one-word tip enough opaque space to cover the notes.
+          Rectangle().fill("clear").frame({
+            width: 1,
+            height: () => M.titleLineHeight + 8 + noteLines(w()).length * 15,
+          }),
+          Text(assignment).font(10.5).color("#F0F6F5")
+            .lineLimit(() => noteLines(w()).length ? 3 : 2),
+          Spacer({ minLength: 0 }),
+        ]).paddingHorizontal(5).paddingVertical(2)
+          .frame({ maxWidth: "infinity" })
+          .background("#213637").cornerRadius(5).fixedSize("vertical"),
+      ]).frame({ height: 0 })
+        .paddingLeading(M.railInset + M.railWidth + 3)
+        .paddingTrailing(M.rowPaddingTrailing + M.closeSide + 2)
+        .showOnHover()),
+  ])
     .cornerRadius(M.rowCornerRadius)
     .background(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : wash())))
     .hoverBackground(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : (wash() ?? C.noWash))))
@@ -1215,10 +1240,6 @@ function workspaceRow(w, entry) {
     .dragSet(() => (multiSel() ? "multi" : null))
     .onTap((payload) => handleRowClick(w(), payload))
     .onDoubleTap(() => setEditing({ id: w().id, field: "title" }))
-    .help(() => {
-      const notes = notesOf(w());
-      return notes.orchestrated === "1" ? notes.assignment || null : null;
-    })
     .contextMenu(workspaceMenu(w, entry));
 }
 
