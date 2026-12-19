@@ -123,6 +123,15 @@ const M = {
   widgetIconGap: 3,
   widgetLineSpacing: 2,
   widgetLineHeight: 14,
+  // Personal: the Claude and Codex meter rows (usageMeter). Fixed widths keep
+  // the name, bar and percent in the same columns on both rows.
+  usageNameWidth: 38,
+  usageBarWidth: 84,
+  usageBarHeight: 4,
+  usageColumnGap: 6,
+  usagePctWidth: 28,
+  usageTickWidth: 2,
+  usageBarTrack: "#FFFFFF1F",
   // The band's first line starts where a row's title would (rowPaddingVertical
   // below the list top), clear of the titlebar buttons, and keeps the same gap
   // above the first row.
@@ -1336,6 +1345,7 @@ function groupEditRow(groupId) {
 //                nextReset: { date, freesPct } | null,
 //                trend: { arrow: "flat"|"rise"|"steep", dry, emptyAt } | null,
 //                fiveHour: { pct, glyph, hot } | null } | null,
+//     codex: { weeklyPct, reset, fiveHour: { pct, glyph, hot } | null, hot } | null,
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
 // `account` is the Claude account Claude Code is signed in as, from
 // claude-swap's files: a short label unique among its accounts ("g*@g*.com"),
@@ -1346,6 +1356,10 @@ function groupEditRow(groupId) {
 // the build has 30 minutes of history), and a pie of the mean 5-hour usage while
 // any account is using a 5-hour window. A percent is null when cswap has no
 // reading.
+// `codex` is Codex's usage from the newest rate_limits reading in its session
+// logs: its weekly percent, that window's reset date ("Dec 25"), a 5-hour pie
+// when the plan reports a 5-hour window in use, and hot from 90% or once Codex
+// says a limit was reached. Null when no Codex session has a reading.
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
@@ -1468,11 +1482,6 @@ function vaultWidget(v) {
 // auto-switch has nowhere left to go.
 const accountColor = (a) => (a.last ? C.error : C.secondary);
 
-// The runtime has no fit-to-width container, so whether the reset part fits
-// after the usage is judged by length: past this many characters (about the
-// width of the default sidebar at the widget font) it moves to its own line.
-const ACCOUNT_LINE_MAX_CHARS = 32;
-
 // The burn-rate arrow cmux-sidebar-build picks: flat below a week's even pace,
 // steep from 2 combined points an hour, rising in between. It is followed by
 // the date the weekly room would run out with no reset, and both turn red when
@@ -1483,63 +1492,105 @@ const TREND_ARROWS = { flat: "\u2192", rise: "\u2197", steep: "\u2191" };
 // points it frees, e.g. "+33% Dec 10".
 const resetText = (a) => (a.nextReset ? "+" + a.nextReset.freesPct + "% " + a.nextReset.date : "");
 
-// The Claude account Claude Code is signed in as: its short label, its weekly
-// usage, the combined weekly usage of all enabled accounts in parentheses,
-// and the next reset. Display only: a tap does nothing.
-function accountWidget(a) {
-  const usage = (a.weeklyPct == null ? "" : a.weeklyPct + "%") +
-    (a.combinedPct == null ? "" : " (" + a.combinedPct + "%)");
-  const pie = a.fiveHour?.glyph ?? "";
-  const head = a.label + " " + usage + (pie ? " " + pie : "");
-  // The tail: the next reset, then the trend arrow with the date the weekly
-  // room would run out if no reset came. Dim, with the arrow and date red
-  // when even the resets do not refill the room in time.
-  const reset = resetText(a);
-  const t = a.trend;
-  const trend = t ? [TREND_ARROWS[t.arrow] ?? "", t.emptyAt ?? ""].filter(Boolean).join(" ") : "";
-  const tailText = [reset, trend].filter(Boolean).join(" \u00b7 ");
-  const tailInline = tailText !== "" &&
-    (head + " \u00b7 " + tailText).length <= ACCOUNT_LINE_MAX_CHARS;
-  const tail = (lead) => [
-    lead ? Text(lead).font(M.widgetFontSize).monospaced().color("tertiary")
-      .lineLimit(1).fixedSize("horizontal") : null,
-    reset === "" ? null : Text(reset).font(M.widgetFontSize).monospaced().color("tertiary")
-      .lineLimit(1).fixedSize("horizontal"),
-    reset !== "" && trend !== "" ? Text(" \u00b7 ").font(M.widgetFontSize).monospaced()
-      .color("tertiary").lineLimit(1).fixedSize("horizontal") : null,
-    trend === "" ? null : Text(trend).font(M.widgetFontSize).monospaced()
-      .color(t.dry ? C.error : "tertiary").lineLimit(1).fixedSize("horizontal"),
-  ].filter(Boolean);
-  const line = HStack({ spacing: 0 }, [
-    Image("person.crop.circle.fill")
-      .font(M.widgetIconFontSize).color(accountColor(a))
+// One usage meter: the brand glyph, the name, a thin bar filled to the weekly
+// percent and the percent itself, all in fixed columns so the Claude and Codex
+// rows line up; then a dim detail line under the name. `tick` draws a 2 pt
+// mark on the bar at another percent (Claude's all-accounts total). Only the
+// numbers in trouble turn red (`hot`), never the whole row. The runtime has no
+// fit-to-width container, so the bar has a fixed width (usageBarWidth).
+function usageMeter({ glyph, glyphColor, name, pct, fill, hot, tick, detail, help }) {
+  const clamp = (n) => Math.max(0, Math.min(100, n ?? 0));
+  const bar = ZStack({ alignment: "leading" }, [
+    RoundedRectangle({ cornerRadius: M.usageBarHeight / 2 }).fill(M.usageBarTrack)
+      .frame({ width: M.usageBarWidth, height: M.usageBarHeight }),
+    pct == null ? null : RoundedRectangle({ cornerRadius: M.usageBarHeight / 2 }).fill(fill)
+      .frame({ width: Math.max(M.usageBarHeight, M.usageBarWidth * clamp(pct) / 100), height: M.usageBarHeight }),
+    tick == null ? null : HStack({ spacing: 0 }, [
+      Gap(Math.min(M.usageBarWidth - M.usageTickWidth, M.usageBarWidth * clamp(tick.pct) / 100)),
+      RoundedRectangle({ cornerRadius: 1 }).fill(tick.color)
+        .frame({ width: M.usageTickWidth, height: M.usageBarHeight + 4 }),
+      Spacer({ minLength: 0 }),
+    ]).frame({ width: M.usageBarWidth }),
+  ].filter(Boolean)).frame({ width: M.usageBarWidth, height: M.usageBarHeight + 4 });
+  const head = HStack({ spacing: 0 }, [
+    Image(glyph).font(M.widgetIconFontSize).weight("bold").color(glyphColor)
       .frame({ width: M.widgetIconSide, height: M.widgetIconSide }),
     Gap(M.widgetIconGap),
-    Text(a.label).font(M.widgetFontSize).weight("semibold").color(accountColor(a))
-      .lineLimit(1).truncation("middle"),
-    usage === "" ? null : Group([
-      Gap(M.widgetIconGap),
-      Text(usage).font(M.widgetFontSize).monospaced().color(accountColor(a))
-        .lineLimit(1).fixedSize("horizontal"),
-    ]),
-    pie === "" ? null : Group([
-      Gap(M.widgetIconGap),
-      Text(pie).font(M.widgetFontSize).color(a.fiveHour.hot ? C.error : accountColor(a))
-        .lineLimit(1).fixedSize("horizontal"),
-    ]),
-    tailInline ? Group([Gap(M.widgetIconGap), ...tail("\u00b7 ")]) : null,
+    Text(name).font(M.widgetFontSize).weight("semibold").color(C.primary)
+      .lineLimit(1).frame({ width: M.usageNameWidth, alignment: "leading" }),
+    Gap(M.usageColumnGap),
+    bar,
+    Gap(M.usageColumnGap),
+    Text(pct == null ? "\u2013" : pct + "%").font(M.widgetFontSize).monospaced()
+      .color(hot ? C.error : C.secondary)
+      .lineLimit(1).frame({ width: M.usagePctWidth, alignment: "trailing" }),
     Spacer({ minLength: 0 }),
-  ].filter(Boolean)).frame({ maxWidth: "infinity", height: M.widgetLineHeight });
-  if (tailText === "" || tailInline) return line;
-  // The tail on its own dim line, aligned under the label.
-  return VStack({ spacing: M.widgetLineSpacing, alignment: "leading" }, [
-    line,
+  ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight });
+  const parts = detail.filter((d) => d && d.text);
+  const view = parts.length === 0 ? head : VStack({ spacing: 0, alignment: "leading" }, [
+    head,
     HStack({ spacing: 0 }, [
       Gap(M.widgetIconSide + M.widgetIconGap),
-      ...tail(""),
+      ...parts.flatMap((d, i) => [
+        i === 0 ? null : Text(" \u00b7 ").font(M.widgetFontSize).monospaced().color("tertiary")
+          .lineLimit(1).fixedSize("horizontal"),
+        Text(d.text).font(M.widgetFontSize).monospaced().color(d.color ?? "tertiary")
+          .lineLimit(1).fixedSize("horizontal"),
+      ]).filter(Boolean),
       Spacer({ minLength: 0 }),
     ]).frame({ maxWidth: "infinity", height: M.widgetLineHeight }),
   ]);
+  return help ? view.help(help) : view;
+}
+
+// The Claude account Claude Code is signed in as, as a meter: the asterisk in
+// Claude's brand color, its weekly percent on the bar, and a tick at the
+// combined weekly usage of all enabled accounts. The detail line: "all 69%",
+// the 5-hour pie while one is in use, the next reset with the points it frees
+// ("+33% Dec 19"), then the trend arrow with the date the room runs out. The
+// percent and "all" turn red when no other account has room to switch to; the
+// arrow and date when even the resets would not refill the room in time. The
+// account's short label is the tooltip. Display only: a tap does nothing.
+function accountWidget(a) {
+  const t = a.trend;
+  const trend = t ? [TREND_ARROWS[t.arrow] ?? "", t.emptyAt ?? ""].filter(Boolean).join(" ") : "";
+  return usageMeter({
+    glyph: AGENT_GLYPHS.claude,
+    glyphColor: AGENT_COLORS.claude,
+    name: "Claude",
+    pct: a.weeklyPct,
+    fill: AGENT_COLORS.claude,
+    hot: a.last,
+    tick: a.combinedPct == null ? null : { pct: a.combinedPct, color: a.last ? C.error : C.secondary },
+    detail: [
+      a.combinedPct == null ? null : { text: "all " + a.combinedPct + "%", color: a.last ? C.error : "tertiary" },
+      a.fiveHour?.glyph ? { text: a.fiveHour.glyph, color: a.fiveHour.hot ? C.error : "tertiary" } : null,
+      { text: resetText(a) },
+      { text: trend, color: t?.dry ? C.error : "tertiary" },
+    ],
+    help: "Signed in as " + a.label,
+  });
+}
+
+// Codex's usage, from the newest rate_limits reading in its session logs, as
+// the same meter: the hexagon in Codex's brand color and its weekly percent,
+// red from 90% or once Codex reports a limit reached. The detail line: the
+// 5-hour pie while the plan reports a 5-hour window in use, then the weekly
+// reset with the points it frees ("+26% Dec 25"). Display only.
+function codexWidget(c) {
+  return usageMeter({
+    glyph: AGENT_GLYPHS.codex,
+    glyphColor: AGENT_COLORS.codex,
+    name: "Codex",
+    pct: c.weeklyPct,
+    fill: c.hot ? C.error : AGENT_COLORS.codex,
+    hot: c.hot,
+    tick: null,
+    detail: [
+      c.fiveHour?.glyph ? { text: c.fiveHour.glyph, color: c.fiveHour.hot ? C.error : "tertiary" } : null,
+      { text: c.reset && c.weeklyPct ? "+" + c.weeklyPct + "% " + c.reset : "" },
+    ],
+  });
 }
 
 // Personal: "Agent window" brings the Playwright agent window (which lives on a
@@ -1566,13 +1617,14 @@ function agentWindowWidget() {
     .onTap(tap);
 }
 
-// A band above the rows: the Claude account, then one line per vault, then
+// A band above the rows: the Claude account, Codex's usage, one line per vault, then
 // the agent window line. The host
 // wraps every JS sidebar in one scroll view, so the band scrolls with the list;
 // it stays in view while the list fits.
 function widgetBand() {
   const account = WIDGET_STATE?.account;
-  const lines = [account ? accountWidget(account) : null]
+  const codex = WIDGET_STATE?.codex;
+  const lines = [account ? accountWidget(account) : null, codex ? codexWidget(codex) : null]
     .concat((WIDGET_STATE?.vaults ?? []).map(vaultWidget), [agentWindowWidget()]).filter(Boolean);
   if (lines.length === 0) return null;
   return VStack({ spacing: M.widgetLineSpacing }, lines)
