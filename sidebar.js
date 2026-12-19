@@ -138,10 +138,9 @@ const M = {
   usagePctWidth: 28,
   usageTickWidth: 2,
   usageBarTrack: "#FFFFFF1F",
-  // The band's first line starts where a row's title would (rowPaddingVertical
-  // below the list top), clear of the titlebar buttons, and keeps the same gap
-  // above the first row.
-  widgetPaddingTop: 8,
+  // Personal: room between the titlebar buttons and the band's first line,
+  // twice a row's own top padding, so the meters do not crowd the buttons.
+  widgetPaddingTop: 16,
   widgetPaddingBottom: 12,
   compactGlyphTitleSpacing: 5,
   // Personal: gap after the agent glyph. Its 13 pt frame already pads the 9 pt
@@ -1624,14 +1623,16 @@ function agentWindowWidget() {
 }
 
 // A band above the rows: the Claude and Codex usage meters, then a gap, one
-// line per vault and the agent window line. The host
+// line per gated vault and the agent window line. The host
 // wraps every JS sidebar in one scroll view, so the band scrolls with the list;
 // it stays in view while the list fits.
 function widgetBand() {
   const account = WIDGET_STATE?.account;
   const codex = WIDGET_STATE?.codex;
   const usage = [account ? accountWidget(account) : null, codex ? codexWidget(codex) : null].filter(Boolean);
-  const tools = (WIDGET_STATE?.vaults ?? []).map(vaultWidget).concat([agentWindowWidget()]);
+  // A vault with no unlock gate ("open") never changes, so it gets no line.
+  const tools = (WIDGET_STATE?.vaults ?? []).filter((v) => v.state !== "open").map(vaultWidget)
+    .concat([agentWindowWidget()]);
   // Two blocks with a gap between them: usage meters, then vaults and the
   // agent window.
   return VStack({ spacing: M.widgetSectionSpacing }, [
