@@ -1357,6 +1357,8 @@ function groupEditRow(groupId) {
 //                fiveHour: { pct, glyph, hot } | null } | null,
 //     codex: { weeklyPct, reset, fiveHour: { pct, glyph, hot } | null, hot,
 //              trend: { arrow, dry, emptyAt } | null } | null,
+//     balance: { verdict: "offload"|"prefer-codex"|"throttle"|"balanced"|"unknown",
+//                codexEmpty, codexReset, claudeEmpty },
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
 // `account` is the Claude account Claude Code is signed in as, from
 // claude-swap's files: a short label unique among its accounts ("g*@g*.com"),
@@ -1492,6 +1494,18 @@ function vaultWidget(v) {
     ]);
 }
 
+// Where new work goes so neither agent runs out before its reset (the build's
+// balance verdict, which usage-balance prints for agents): "→ Claude" on the
+// Codex meter while Codex offloads, "→ Codex" on the Claude meter while work
+// stays off Claude, and a red "throttle" on both when both would run out.
+function balanceNote(side) {
+  const v = WIDGET_STATE?.balance?.verdict;
+  if (v === "throttle") return { text: "throttle", color: C.error };
+  if (v === "offload" && side === "codex") return { text: "\u2192 Claude", color: C.secondary };
+  if (v === "prefer-codex" && side === "claude") return { text: "\u2192 Codex", color: C.secondary };
+  return null;
+}
+
 // The account line turns red when the active account is the last one with
 // room: no other enabled account is below claude-swap's switch lines, so an
 // auto-switch has nowhere left to go.
@@ -1582,6 +1596,7 @@ function accountWidget(a) {
       a.fiveHour?.glyph ? { text: a.fiveHour.glyph, color: a.fiveHour.hot ? C.error : "tertiary" } : null,
       { text: resetText(a) },
       { text: trend, color: t?.dry ? C.error : "tertiary" },
+      balanceNote("claude"),
     ],
     help: "Signed in as " + a.label,
   });
@@ -1609,6 +1624,7 @@ function codexWidget(c) {
       c.fiveHour?.glyph ? { text: c.fiveHour.glyph, color: c.fiveHour.hot ? C.error : "tertiary" } : null,
       { text: c.reset && c.weeklyPct ? "+" + c.weeklyPct + "% " + c.reset : "" },
       { text: trend, color: t?.dry ? C.error : "tertiary" },
+      balanceNote("codex"),
     ],
   });
 }
