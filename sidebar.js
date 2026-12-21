@@ -517,9 +517,13 @@ const groupById = (id) => (data.groups() ?? []).find((g) => g.id === id);
 const workspaceById = (id) => (data.workspaces() ?? []).find((w) => w.id === id);
 const membersOf = (id) => visibleWorkspaces().filter((w) => w.group === id);
 // The anchor workspace IS the group header; it has no row of its own.
+// A group's coordinator chat (AGENTS.md "Group coordinators") leads its group:
+// its rows come first, in their own order, then the rest in theirs.
+const isCoordinatorRow = (w) => (WIDGET_STATE?.coordinators ?? []).includes(w.id);
 const memberRowsOf = (id) => {
   const g = groupById(id);
-  return membersOf(id).filter((w) => !g || w.id !== g.anchorId);
+  const rows = membersOf(id).filter((w) => !g || w.id !== g.anchorId);
+  return [...rows.filter(isCoordinatorRow), ...rows.filter((w) => !isCoordinatorRow(w))];
 };
 const isAnchor = (w) => !!w && (data.groups() ?? []).some((g) => g.anchorId === w.id);
 
