@@ -18,6 +18,12 @@ The screenshot overlays mock agent state on test workspaces to show the bell, wa
 
 Agent status, the spinner, the bell and the wash come from `agents[]` in cmux's sidebar data, which cmux fills from its Claude Code hook events. Grayson's hooks forward those events for his dtach chats too.
 
+### Scroll performance
+
+The usage tiles and workspace rows share one scroll view. Each bar splits into ten equal sections and subdivides only a partial section. That keeps 1% precision with at most 19 fill rectangles per bar. Rows omit disabled slots, include gaps in glyph frames and keep a transparent background at rest so hover preserves the same SwiftUI layout.
+
+To check a change, compare the same scroll in both directions with the same expanded groups and sidebar width. Count visible updates and gaps over 33 ms. Check title and note alignment, the close button on hover, unread badges and bar endpoints at the same width.
+
 ### Install
 
 The account and sandbroker state can't reach a custom sidebar through cmux's data, so the installed file is generated: `cmux-sidebar-build` (Grayson's dotfiles, `scripts/.local/bin`) copies `sidebar.js` to `~/.config/cmux/sidebars/grayson.js` with the `@widget-state` line filled in, and cmux hot-reloads it. The launchd agent `com.grayson.cmux-sidebar-build` reruns it every 60 seconds and when `sidebar.js` is saved. Run from the repo directly, the band is hidden.

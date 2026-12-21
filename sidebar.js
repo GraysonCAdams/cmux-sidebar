@@ -151,10 +151,6 @@ const M = {
   // The forecast bar's pace tick: 2 pt wide, 3 pt past the bar at each edge.
   usageTickWidth: 2,
   usageTickHeight: 12,
-  // A bar is this many equal cells (usageBar): the runtime has no
-  // proportional width, but an HStack shares its width equally among
-  // flexible children.
-  usageBarCells: 100,
   // Personal: room between the titlebar buttons and the band's first tile:
   // with the host's titlebar inset and listTopCorrection, the tile starts
   // 37 pt below the window's top, as in the approved mockup.
@@ -866,9 +862,8 @@ function homeShortened(path) {
   return (path ?? "").replace(/^\/Users\/[^/]+(?=\/|$)/, "~");
 }
 
-// Fixed horizontal gap. Gaps are separate views because a node's padding is
-// applied inside its own frame and background (see SceneBoxStyle), so padding
-// cannot space a framed glyph or a filled badge from its neighbor.
+// Fixed horizontal gap for elements that cannot absorb the space in their
+// own frame, such as filled badges. Padding falls inside the background.
 function Gap(width) {
   return Rectangle().fill("clear").frame({ width, height: 1 });
 }
@@ -1029,22 +1024,24 @@ function workspaceRow(w, entry) {
   const sel = () => isSelected(w());
   const multiSel = () => isMultiSelected(w());
   const compact = SETTINGS.compactAgentStatus;
-  // Personal: in compact mode the glyph slot is always reserved, so titles
-  // line up whether or not a row has a glyph.
-  const glyphShown = () => compact;
   const lead = () => leadingKind(w());
   // Personal: rows that need Grayson get a wash (the selection fill wins); a
   // row its agent highlighted gets the stronger orange one.
   const tinted = () => titleBell(w());
   const wash = () => (isHighlighted(w()) ? C.highlightTint : (tinted() ? C.needsInputTint : null));
+  // Keep the same SwiftUI background on hover. A null fill makes the
+  // host switch between clipping and drawing a background mid-scroll.
+  const rowFill = () => sel() ? C.accent : (multiSel() ? C.multiSelect : (wash() ?? C.noWash));
   // Personal: open decisions show the badge too, in place of the unread count.
   const unread = () => (w()?.unread ?? 0) > 0 || decisionsOf(w()) > 0;
-  const running = () => !compact && agentRunning(w());
-  const spinnerAt = (side) => () => running() && SETTINGS.loadingSpinnerPosition === side;
+  // Skip layout nodes for slots that the static settings disable.
+  const spinnerSlot = compact ? null : SETTINGS.loadingSpinnerPosition;
+  const badgeSlot = SETTINGS.notificationBadgePosition;
+  const running = () => agentRunning(w());
   // A spinner on the same side takes the slot from the badge. Personal: the
   // badge also shows in compact mode, where the built-in hides it, so an
   // unread count stays visible at the trailing edge.
-  const badgeAt = (side) => () => unread() && SETTINGS.notificationBadgePosition === side && !spinnerAt(side)();
+  const showBadge = () => unread() && (spinnerSlot !== badgeSlot || !running());
   const fg = (selColor, color) => () => (sel() ? selColor : color);
   const sec = (selColor) => fg(selColor, C.secondary);
   // Where the title text starts, so the note lines under it start there too:
@@ -1053,40 +1050,37 @@ function workspaceRow(w, entry) {
   // compact status off, is not counted.)
   const titleIndent = () =>
     (w()?.pinned ? M.accessorySide + M.titleRowSpacing : 0)
-    + (glyphShown() ? M.compactGlyphFontSize + M.compactGlyphTitleSpacing : 0)
+    + (compact ? M.compactGlyphFontSize + M.compactGlyphTitleSpacing : 0)
     + (agentGlyph(w()) ? M.accessorySide + M.agentGlyphTitleSpacing : 0)
     + M.textFieldInset;
 
   const titleLine = HStack({ spacing: 0 }, [
     // Leading slot: unread badge or agent spinner, then the gap to the title.
-    If(badgeAt("leading"), () => Group([unreadBadge(w), Gap(M.titleRowSpacing)])),
-    If(spinnerAt("leading"), () => Group([spinner(), Gap(M.titleRowSpacingSpinner)])),
+    badgeSlot === "leading" && If(showBadge, () => Group([unreadBadge(w), Gap(M.titleRowSpacing)])),
+    spinnerSlot === "leading" && If(running, () => Group([spinner(), Gap(M.titleRowSpacingSpinner)])),
     // Pinned workspace marker.
-    If(() => !!w()?.pinned, () => Group([
+    If(() => !!w()?.pinned, () =>
       Image("pin.fill").font(M.accessoryFontSize).color(sec(C.selected80))
-        .frame({ width: M.accessorySide, height: M.accessorySide }),
-      Gap(M.titleRowSpacing),
-    ])),
-    // Compact agent status glyph (sidebar.compactAgentStatus).
+        .paddingTrailing(M.titleRowSpacing)
+        .frame({ width: M.accessorySide + M.titleRowSpacing, height: M.accessorySide })),
+    // Reserve the compact slot even when its glyph is invisible so titles align.
     // Personal: a spinner while an agent works, a faint hollow dot for unseen
     // output (the built-in draws a pulsing dot and a blue dot).
-    If(glyphShown, () => Group([
+    compact &&
       Image(() => (spinnerKind(lead()) ? "progress.indicator" : "circle"))
         .font(() => (spinnerKind(lead()) ? M.compactGlyphFontSize : M.unseenDotSize))
         .color(() => (sel() ? C.selected60 : (spinnerKind(lead()) ? C.secondary : C.unseenFaint)))
         .rotation(() => (spinnerKind(lead()) ? spinnerAngle() : 0))
         .opacity(() => (lead() ? 1 : 0))
-        .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize }),
-      Gap(M.compactGlyphTitleSpacing),
-    ])),
+        .paddingTrailing(M.compactGlyphTitleSpacing)
+        .frame({ width: M.compactGlyphFontSize + M.compactGlyphTitleSpacing, height: M.compactGlyphFontSize }),
     // Personal: the agent glyph (Codex or Claude), in its brand color.
-    If(() => !!agentGlyph(w()), () => Group([
+    If(() => !!agentGlyph(w()), () =>
       Image(() => agentGlyph(w()) ?? "circle")
         .font(M.accessoryFontSize).weight("semibold")
         .color(() => (sel() ? C.selected80 : agentColor(w()) ?? C.secondary))
-        .frame({ width: M.accessorySide, height: M.accessorySide }),
-      Gap(M.agentGlyphTitleSpacing),
-    ])),
+        .paddingTrailing(M.agentGlyphTitleSpacing)
+        .frame({ width: M.accessorySide + M.agentGlyphTitleSpacing, height: M.accessorySide })),
     // The title keeps its natural width so the bell sits right after it; the
     // spacer takes the rest of the line.
     Text(() => displayTitle(w()))
@@ -1095,27 +1089,24 @@ function workspaceRow(w, entry) {
       .lineLimit(1).truncation("tail")
       .paddingLeading(M.textFieldInset)
       .frame({ height: M.titleLineHeight }),
-    If(() => compact && titleBell(w()), () => Group([
-      Gap(M.bellTitleGap),
+    compact && If(() => titleBell(w()), () =>
       Image(() => glyphSymbol("needsInput") ?? "bell.fill")
         .font(M.bellFontSize)
         .color(() => (sel() ? C.selected95 : C.needsInput))
         .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize })
-        .layoutPriority(2),
-    ])),
+        .marginLeading(M.bellTitleGap).layoutPriority(2)),
     Spacer({ minLength: 0 }),
     // Trailing slot (always reserved, as the built-in reserves it for the
     // close button): badge or spinner at rest, close button on hover.
-    Gap(M.titleRowSpacing),
     ZStack({}, [
-      If(badgeAt("trailing"), () => unreadBadge(w).hideOnHover()),
-      If(spinnerAt("trailing"), () => spinner().hideOnHover()),
+      badgeSlot === "trailing" && If(showBadge, () => unreadBadge(w).hideOnHover()),
+      spinnerSlot === "trailing" && If(running, () => spinner().hideOnHover()),
       Image("xmark").font(M.closeFontSize).weight("medium").color(sec(C.selected70))
         .frame({ width: M.closeSide, height: M.closeSide })
         .showOnHover()
         .onTap(() => endAndClose(w().id)),
-    ]).frame({ width: M.closeSide, height: M.closeSide }),
-  ])
+    ].filter(Boolean)).frame({ width: M.closeSide, height: M.closeSide }).marginLeading(M.titleRowSpacing),
+  ].filter(Boolean))
     // The built-in centers its badges, spinner, pin and close button on the
     // first line (SidebarWorkspaceRowCellView places each at firstLineCenter)
     // without letting them grow it, so the 16 pt accessories overhang the
@@ -1133,18 +1124,14 @@ function workspaceRow(w, entry) {
     // lined up with the title text. `last` falls back to the last prompt
     // time (latestAt) when no note has been set.
     ForEach({ items: () => noteLines(w()), key: (n) => n.key }, (n) =>
-      HStack({ spacing: 0 }, [
-        If(() => !!n()?.icon, () => Group([
-          // Personal: the highlight's flag in decision orange (white when selected).
-          Image(() => n()?.icon ?? "circle").font(M.noteIconFontSize).weight("medium")
-            .color(() => (sel() ? C.selected84 : (n()?.key === "highlight" ? C.decision : C.secondary)))
-            .frame({ width: M.noteIconFontSize, height: M.noteIconFontSize }),
-          Gap(M.noteIconGap),
-        ])),
+      HStack({ spacing: M.noteIconGap }, [
+        // The note key fixes its icon for the lifetime of this row.
+        n().icon && Image(n().icon).font(M.noteIconFontSize).weight("medium")
+          .color(() => (sel() ? C.selected84 : (n()?.key === "highlight" ? C.decision : C.secondary)))
+          .frame({ width: M.noteIconFontSize, height: M.noteIconFontSize }),
         Text(() => n()?.text ?? "").font(M.detailFontSize).color(sec(C.selected84))
           .lineLimit(1).truncation("tail"),
-        Spacer({ minLength: 0 }),
-      ])
+      ].filter(Boolean))
         .paddingTop(M.noteLineSpacing)
         .paddingLeading(titleIndent)
         .frame({ maxWidth: "infinity" })),
@@ -1203,7 +1190,7 @@ function workspaceRow(w, entry) {
     // The rail occupies railInset + railWidth of the leading padding. The
     // built-in pulls a compact glyph 4 pt further in, flush with the rail;
     // here the glyph keeps railGlyphGap from it instead.
-    .paddingLeading(() => (glyphShown() ? M.railGlyphGap : M.rowPaddingLeading - M.railInset - M.railWidth))
+    .paddingLeading(compact ? M.railGlyphGap : M.rowPaddingLeading - M.railInset - M.railWidth)
     .paddingTrailing(M.rowPaddingTrailing)
     .paddingVertical(M.rowPaddingVertical)
     .frame({ maxWidth: "infinity" });
@@ -1244,8 +1231,8 @@ function workspaceRow(w, entry) {
         .showOnHover()),
   ])
     .cornerRadius(M.rowCornerRadius)
-    .background(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : wash())))
-    .hoverBackground(() => (sel() ? C.accent : (multiSel() ? C.multiSelect : (wash() ?? C.noWash))))
+    .background(rowFill)
+    .hoverBackground(rowFill)
     .marginLeading(() => (entry().groupId ? M.memberIndent : 0))
     .frame({ maxWidth: "infinity" })
     .block(() => (entry().groupId ? "h:" + entry().groupId : null))
@@ -1353,7 +1340,7 @@ function groupHeader(groupId) {
     .paddingTrailing(M.headerPaddingTrailing)
     .paddingVertical(M.headerPaddingVertical)
     .cornerRadius(M.headerCornerRadius)
-    .background(() => (active() ? C.headerActive : null))
+    .background(() => (active() ? C.headerActive : C.noWash))
     .hoverBackground(() => (active() ? C.headerActive : C.noWash))
     .frame({ maxWidth: "infinity" })
     .fixed()
@@ -1577,17 +1564,22 @@ function VGap(height) {
   return Rectangle().fill("clear").frame({ width: 1, height });
 }
 
-// A full-width bar: a track at 10% with `pct` of it filled in `color`. The
-// runtime has no proportional width, so the fill is usageBarCells equal
-// cells, as many colored as the percent covers, which an HStack spreads over
-// whatever width the tile has.
+// Split only the partially filled tenth into single percentages. The four
+// bars share the scrolling view with the workspaces, so keeping each fill
+// to at most 19 rectangles saves layout work on every scroll.
 function usageBar(pct, color, height) {
-  const cells = Math.round(Math.max(0, Math.min(100, pct ?? 0)) / 100 * M.usageBarCells);
+  const percent = Math.round(Math.max(0, Math.min(100, pct ?? 0)));
+  const cell = (filled) => Rectangle().fill(filled ? color : "clear").frame({ maxWidth: "infinity", height });
+  const tenth = (i) => {
+    const remaining = percent - i * 10;
+    if (remaining <= 0 || remaining >= 10) return cell(remaining > 0);
+    return HStack({ spacing: 0 }, Array.from({ length: 10 }, (_, j) => cell(j < remaining)))
+      .frame({ maxWidth: "infinity", height });
+  };
   return ZStack({ alignment: "leading" }, [
     RoundedRectangle({ cornerRadius: height / 2 }).fill(C.usageTrack)
       .frame({ maxWidth: "infinity", height }),
-    cells === 0 ? null : HStack({ spacing: 0 }, Array.from({ length: M.usageBarCells }, (_, i) =>
-      Rectangle().fill(i < cells ? color : "clear").frame({ maxWidth: "infinity", height })))
+    percent === 0 ? null : HStack({ spacing: 0 }, Array.from({ length: 10 }, (_, i) => tenth(i)))
       .cornerRadius(height / 2),
   ].filter(Boolean)).frame({ maxWidth: "infinity", height });
 }
