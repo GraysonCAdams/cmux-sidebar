@@ -474,9 +474,17 @@ function displayTitle(w) {
   if (titleOverride.has(w.id)) {
     const t = titleOverride.get(w.id);
     if (w.title === t) titleOverride.delete(w.id);
-    else return t;
+    else return t + tabSuffix(w);
   }
-  return w.title;
+  return w.title + tabSuffix(w);
+}
+
+// Personal: " (n)" after the name when the workspace holds two or more chat
+// tabs, so a second tab is never hidden behind the selected one. The count
+// comes from cmux-sidebar-build (WIDGET_STATE.tabs, by workspace id).
+function tabSuffix(w) {
+  const n = WIDGET_STATE?.tabs?.[w.id] ?? 0;
+  return n >= 2 ? " (" + n + ")" : "";
 }
 
 // Inline editors. A row being edited gets a new key (":edit" or ":desc"), so
