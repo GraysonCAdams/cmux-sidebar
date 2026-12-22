@@ -66,6 +66,7 @@ MARKER = re.compile(r"^const WIDGET_STATE = .*; // @widget-state$", re.M)
 STALE = 2 * 3600    # idle this long, a chat looks finished
 RECENT = 10 * 60    # the sidebar's Active tab keeps a chat this long
 HELD = 5 * 60       # a message still queued after this is reported to its sender
+WAIT = float(os.environ.get("CMUX_SIDEBAR_WAIT", "1"))
 CLOSED_MAX = 20     # closed chats per group in the new-chat picker
 COLORS = ("Blue", "Orange", "Green", "Red", "Purple", "Teal", "Amber", "Rose", "Indigo", "Olive")
 NOTES = "notes:"
@@ -493,7 +494,7 @@ def tell(text, to):
         state = next((m for m in inbox(chat["surface"]) or [] if m["id"] == message["id"]), message)
         if state["state"] != "queued":
             break
-        time.sleep(float(os.environ.get("CMUX_SIDEBAR_WAIT", "1")))
+        time.sleep(WAIT)
     if state["state"] == "failed":
         sys.exit("cmux-sidebar: not delivered: %s" % (state.get("failure_reason") or "cmux refused it"))
     if state["state"] != "queued":
@@ -1120,21 +1121,28 @@ def main():
         sys.exit(check(o.base))
     elif o.cmd == "pre-push":
         sys.exit(pre_push(o.url))
-    # A row the sidebar opened for one of these closes itself when the command ends.
     elif o.cmd == "chat":
         chat_command(o.group, o.resume, o.coordinator)
-    elif o.cmd == "dismiss":
+    elif o.cmd in ("dismiss", "filter", "row-close"):
+        in_hidden_row(o)
+    else:
+        orchestrate(o)
+
+
+def in_hidden_row(o):
+    """What a click in the sidebar runs, in a hidden row that closes when the command ends."""
+    if o.cmd == "dismiss":
         set_notes(o.workspace, {"summary": ""})
     elif o.cmd == "filter":
         write(STATE / "filter", json.dumps(o.which))
-    elif o.cmd == "row-close":
+    else:
         cmux("workspace", "close", o.workspace, "--force")
         with locked("chats"):
             for chat in chats().values():
                 if chat["workspace"] == o.workspace and not chat["closed"]:
                     end(chat)
-    else:
-        orchestrate(o)
+    # The terminal takes a command that ends within 250 ms for a failed one and keeps its row open.
+    time.sleep(WAIT)
 
 
 def orchestrate(o):
