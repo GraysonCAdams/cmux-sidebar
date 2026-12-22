@@ -84,7 +84,7 @@ cmux workspace-group add --group workspace_group:2 --workspace workspace:3
 | `groups[].color` | A cmux color name or `#hex` for the row's rail |
 | `groups[].coordinator` | `true` gives the group a coordinator chat (see "Orchestration") |
 | `default` | `"repo"` groups by git repo, `{"name": ..., "color": ...}` is one catch-all, `null` leaves the row alone |
-| `private_words`, `public_words` | Extra words `cmux-sidebar check` stops on, or lets through |
+| `private_words`, `public_words` | Extra words `cmux-sidebar check` stops on (from 4 letters, inside longer words too), or lets through |
 
 Asked for a new group rule, edit that file, then try it with `--dry-run`.
 

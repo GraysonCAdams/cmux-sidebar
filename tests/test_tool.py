@@ -260,6 +260,16 @@ class Publishing(Case):
         self.commit("other.md", "nothing\n", "fix for Acme")
         self.assertEqual(self.run_tool("check", "HEAD~1", tool=tool, ok=False).returncode, 1)
 
+    def test_check_finds_a_listed_word_inside_a_longer_one(self):
+        d, tool = self.clone()
+        self.git("config", "--local", "user.email", "me@home.example")
+        self.commit("base.md", "base\n")
+        self.put(groups=[{"name": "Falcon"}])
+        self.rules(private_words=["Acme", "HR"])
+        for text, code in (("class AcmePortal", 1), ("acme_portal", 1), ("the HR form", 1), ("three falcons", 0)):
+            (d / "new.md").write_text(text + "\n")
+            self.assertEqual(self.run_tool("check", "HEAD", tool=tool, ok=False).returncode, code, text)
+
     def test_check_wants_the_email_chosen_for_this_clone(self):
         _, tool = self.clone()
         self.commit("base.md", "base\n")

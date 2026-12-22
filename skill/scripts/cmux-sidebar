@@ -979,6 +979,9 @@ def scan(commits, more=(), names=()):
     removes is still in the history. MORE is other text and NAMES other file names. Returns
     (what is wrong, the pictures)."""
     rules = load_rules()
+    # A listed word also counts inside a longer one (AcmePortal, acme_portal). A group name, or a
+    # listed word under 4 letters, has to stand alone: "Docs" and "HR" turn up inside other words.
+    listed = {w for w in rules.get("private_words", []) if len(w) >= 4}
     words = {HOME.name, *rules.get("private_words", []), *(g["name"] for g in rules.get("groups", []))}
     words |= {g["name"] for g in groups()}
     words -= set(rules.get("public_words", []))
@@ -995,7 +998,7 @@ def scan(commits, more=(), names=()):
         for commit, author, committer in (l.split("\t") for l in log("--format=%h%x09%ae%x09%ce").splitlines()):
             for who in {author, committer} - {email} if email else ():
                 wrong.append("commit %s carries the email %s, not this clone's %s" % (commit, who, email))
-    pattern = re.compile(r"/(?:Users|home)/(?!you\b)\w+|" + "|".join(r"(?<!\w)%s(?!\w)" % re.escape(w) for w in sorted(words) if w), re.I)
+    pattern = re.compile(r"/(?:Users|home)/(?!you\b)\w+|" + "|".join((r"%s" if w in listed else r"(?<!\w)%s(?!\w)") % re.escape(w) for w in sorted(words) if w), re.I)
     wrong += ["private? " + l.strip()[:140] for l in [*lines, *sorted(names)] if pattern.search(l)]
     print("%d commits, %d added lines, %d words looked for" % (len(commits), len(lines), len(words)))
     if not rules.get("private_words"):
