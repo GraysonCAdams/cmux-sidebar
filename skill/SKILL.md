@@ -40,9 +40,12 @@ cmux read-screen --surface surface:12 --lines 80     # what a terminal shows
 cmux new-workspace --name "website-search" --cwd ~/code/website --group workspace_group:2 --command "claude"
 cmux workspace-action --workspace workspace:3 --action rename --title "website-search"
 cmux workspace-action --workspace workspace:3 --action set-color --color Blue
-cmux new-surface --type terminal --workspace workspace:3        # another tab in that row
+cmux new-surface --type terminal --workspace workspace:3        # a tab in that row, for a plain terminal
 ```
 
+- Every chat has its own row, in the group of the chat that started it. Never open a chat as a tab
+  in another chat's row: the sidebar shows one title, state and bell per row. Tabs are for a
+  terminal or browser that belongs to the row's chat.
 - New rows open in the background. Pass `--focus true` only when the person asked to go there.
 - Name a row `<project>-<topic>`, lowercase with hyphens. A title a person chose is theirs: ask
   before changing it.
