@@ -172,6 +172,20 @@ def groups():
     return json.loads(r.stdout).get("groups", [])
 
 
+def group_ref(name, now):
+    """The ref of the group called NAME, which is created when NOW, cmux's list, has none."""
+    ref = next((g["ref"] for g in now if g["name"] == name), None)
+    if ref is None:
+        # Without --from the group gets a header workspace of its own. A chat made the
+        # group's anchor would be drawn as the header and lose its row.
+        r = cmux("workspace-group", "create", "--name", name)
+        found = re.search(r"workspace_group:\d+", r.stdout)
+        if r.returncode != 0 or found is None:
+            sys.exit("cmux-sidebar: could not create the group %s: %s" % (name, r.stderr.strip()))
+        ref = found.group()
+    return ref
+
+
 def workspace(ws):
     r = cmux("workspace", "list", "--json", "--id-format", "both")
     for w in json.loads(r.stdout).get("workspaces", []) if r.returncode == 0 else []:
@@ -198,16 +212,7 @@ def group_workspace(ws, title=None, directory=None, dry=False, force=False):
             return "already in %s" % name
         if dry:
             return "would go in %s" % name
-        ref = next((g["ref"] for g in now if g["name"] == name), None)
-        if ref is None:
-            # Without --from the group gets a header workspace of its own. A chat made the
-            # group's anchor would be drawn as the header and lose its row.
-            r = cmux("workspace-group", "create", "--name", name)
-            found = re.search(r"workspace_group:\d+", r.stdout)
-            if r.returncode != 0 or found is None:
-                sys.exit("cmux-sidebar: could not create the group %s: %s" % (name, r.stderr.strip()))
-            ref = found.group()
-        r = cmux("workspace-group", "add", "--group", ref, "--workspace", ws)
+        r = cmux("workspace-group", "add", "--group", group_ref(name, now), "--workspace", ws)
         if r.returncode != 0:
             sys.exit("cmux-sidebar: could not add to %s: %s" % (name, r.stderr.strip()))
     if color:
@@ -524,13 +529,12 @@ def report_held():
 
 
 def open_row(group, title, *command):
-    """A new row at the end of GROUP running this tool with COMMAND, in the background."""
-    ref = next((g["id"] for g in groups() if g["name"] == group), None)
-    if ref is None:
-        sys.exit("cmux-sidebar: cmux has no group called %s" % group)
-    r = cmux("rpc", "workspace.create", json.dumps({
-        "title": title, "group_id": ref, "group_placement": "end", "focus": False,
-        "initial_command": " ".join(map(shlex.quote, [str(LINK), *command]))}))
+    """A new row at the end of GROUP running this tool with COMMAND, in the background. cmux drops
+    a group when its last chat closes, so the group may have to be made again."""
+    with locked("group"):
+        r = cmux("rpc", "workspace.create", json.dumps({
+            "title": title, "group_id": group_ref(group, groups()), "group_placement": "end", "focus": False,
+            "initial_command": " ".join(map(shlex.quote, [str(LINK), *command]))}))
     if r.returncode != 0:
         sys.exit("cmux-sidebar: could not open a row: " + r.stderr.strip())
 
@@ -1155,7 +1159,8 @@ def orchestrate(o):
         print("coordinator: %s" % ("this chat" if lead is me else label(lead) if lead else "not running (cmux-sidebar ensure)" if group in coordinated() else "none for this group"))
         print("board: %s" % (BOARDS / (slug(group) + ".md")))
     elif o.cmd == "ensure":
-        for group in [chosen_group(o.group, every)] if o.group else coordinated():
+        present = {g["name"] for g in groups()}
+        for group in [chosen_group(o.group, every)] if o.group else [g for g in coordinated() if g in present]:
             if group not in coordinated():
                 sys.exit('cmux-sidebar: %s has no coordinator (groups.json: "coordinator": true)' % group)
             lead = coordinator(every, group)

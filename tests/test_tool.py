@@ -574,7 +574,7 @@ class Chats(Case):
             self.as_chat(sid)
             self.run_tool("tell", "hello from", sid)
         rows = self.opened()
-        self.assertEqual([(r["title"], r["group_id"], r["focus"]) for r in rows], [("site", "GSite", False)])
+        self.assertEqual([(r["title"], r["group_id"], r["focus"]) for r in rows], [("site", "workspace_group:0", False)])
         self.assertTrue(rows[0]["initial_command"].endswith("chat --coordinator Site"))
         self.assertIn("hello from two", self.run_tool("log", "site").stdout)
         self.chat("lead", "site")
@@ -685,6 +685,10 @@ class Chats(Case):
         self.run_tool("reopen", "site-shut")
         self.assertTrue(self.opened()[-1]["initial_command"].endswith("chat --resume shut Site"))
         self.assertIn("no closed chat", self.fails("reopen", "site-search"))
+        self.put(groups=[])  # cmux drops a group with its last chat
+        self.assertEqual(self.run_tool("ensure").stdout, "")
+        self.run_tool("reopen", "site-shut")
+        self.assertEqual(list(self.members()), ["Site"])
 
 
 class Installing(Case):
