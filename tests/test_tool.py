@@ -499,7 +499,7 @@ class Chats(Case):
     def test_who_and_what_a_starting_chat_is_told(self):
         self.chat("lead", "site")
         self.chat("one", "site-search")
-        self.chat("doc", "docs-api", "Docs")
+        self.chat("doc", "docs", "Docs")  # titled like its group, which has not opted in
         self.as_chat("one")
         self.assertIn("coordinator: site\n", self.run_tool("who").stdout)
         told = lambda sid: self.hook(sid, hook_event_name="SessionStart").stdout
@@ -709,6 +709,9 @@ class Installing(Case):
         self.assertIn('"filterCmd"', built.read_text())
         self.assertEqual((self.home / "launchctl.log").read_text().count("bootstrap"), 1)
         self.assertIn("ok   sidebar installed", self.run_tool("doctor", tool=tool).stdout)
+        whole = json.loads(settings.read_text())  # as if tidied by hand: one entry for theirs and ours
+        whole["hooks"]["Stop"] = [{"hooks": [h for e in whole["hooks"]["Stop"] for h in e["hooks"]]}]
+        settings.write_text(json.dumps(whole))
         board = self.home / ".local/state/cmux-sidebar/groups/site.md"
         board.parent.mkdir(parents=True, exist_ok=True)
         board.write_text("board")
