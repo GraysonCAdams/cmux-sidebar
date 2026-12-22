@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""cmux-sidebar: installs the sidebar and keeps cmux workspaces grouped and labelled.
+
+  cmux-sidebar install [--hooks] [--skill-only] [--name NAME]
+  cmux-sidebar update                      git pull, then install again
+  cmux-sidebar doctor                      say what is and is not set up
+  cmux-sidebar group [WORKSPACE] [--title T] [--dir D] [--dry-run] [--force]
+  cmux-sidebar note WORKSPACE KEY TEXT [KEY TEXT ...]
+  cmux-sidebar check [BASE]                look for private words in unpublished changes
+  cmux-sidebar hook                        run by Claude Code's hooks, event on stdin
+
+Group rules are this machine's own and stay out of the repo: ~/.config/cmux-sidebar/groups.json
+(see skill/groups.example.json). Without that file a workspace is grouped by its git repo.
+Standard library only; runs on the Python 3.9 that macOS ships with its developer tools.
+"""
+import argparse
+import fcntl
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import parse_qsl, quote
+
+SKILL = Path(__file__).resolve().parent.parent
+REPO = SKILL.parent
+HOME = Path.home()
+CONFIG = HOME / ".config/cmux-sidebar"
+SETTINGS = HOME / ".claude/settings.json"
+LINK = HOME / ".local/bin/cmux-sidebar"
+HOOK = '"$HOME/.local/bin/cmux-sidebar" hook'
+EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+COLORS = ("Blue", "Orange", "Green", "Red", "Purple", "Teal", "Amber", "Rose", "Indigo", "Olive")
+NOTES = "notes:"
+
+
+def cmux(*args):
+    exe = os.environ.get("CMUX_SIDEBAR_CMUX") or shutil.which("cmux") or next(
+        (p for p in ("/opt/homebrew/bin/cmux", "/Applications/cmux.app/Contents/Resources/bin/cmux")
+         if os.access(p, os.X_OK)), None)
+    if exe is None:
+        sys.exit("cmux-sidebar: cmux is not installed")
+    return subprocess.run([exe, *args], capture_output=True, text=True, timeout=15,
+                          env=dict(os.environ, CMUX_QUIET="1"))
+
+
+@contextmanager
+def locked(name):
+    """One writer at a time: hooks of several chats run at once. After 10 s it goes ahead anyway."""
+    state = HOME / ".local/state/cmux-sidebar"
+    state.mkdir(parents=True, exist_ok=True)
+    with open(state / (name + ".lock"), "a") as f:
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.02)
+        yield
+
+
+# ---- grouping
+
+def load_rules():
+    try:
+        rules = json.loads((CONFIG / "groups.json").read_text())
+    except FileNotFoundError:
+        return {"default": "repo"}
+    except ValueError as e:
+        sys.exit("cmux-sidebar: %s is not valid JSON: %s" % (CONFIG / "groups.json", e))
+    return rules
+
+
+def repo_name(directory):
+    """The repo's folder name; a worktree gives the name of the repo it came from."""
+    r = subprocess.run(["git", "-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    common = Path(r.stdout.strip())
+    return common.parent.name if common.name == ".git" else re.sub(r"\.git$", "", common.name)
+
+
+def pick_group(rules, title, directory):
+    """(group name, color or None), or None to leave the workspace alone. First match wins."""
+    directory = os.path.realpath(directory) if directory else ""
+    for g in rules.get("groups", []):
+        for pattern in g.get("titles", []):
+            if title and fnmatch.fnmatchcase(title.lower(), pattern.lower()):
+                return g["name"], g.get("color")
+        for pattern in g.get("paths", []):
+            full = os.path.realpath(os.path.expanduser(pattern))
+            if directory and (fnmatch.fnmatchcase(directory, full) or fnmatch.fnmatchcase(directory, full + "/*")):
+                return g["name"], g.get("color")
+    default = rules.get("default")
+    if default == "repo":
+        name = repo_name(directory) if directory else None
+        # The same repo always gets the same color.
+        return (name, COLORS[sum(name.encode()) % len(COLORS)]) if name else None
+    return (default["name"], default.get("color")) if isinstance(default, dict) else None
+
+
+def groups():
+    r = cmux("workspace-group", "list", "--json", "--id-format", "both")
+    if r.returncode != 0:
+        sys.exit("cmux-sidebar: cannot list groups: " + r.stderr.strip())
+    return json.loads(r.stdout).get("groups", [])
+
+
+def workspace(ws):
+    r = cmux("workspace", "list", "--json", "--id-format", "both")
+    for w in json.loads(r.stdout).get("workspaces", []) if r.returncode == 0 else []:
+        if ws in (w.get("id"), w.get("ref")):
+            return w
+    return {}
+
+
+def group_workspace(ws, title=None, directory=None, dry=False, force=False):
+    """Puts a workspace in its group, creating the group if needed. Returns what it did."""
+    w = workspace(ws)
+    title = title or (w.get("custom_title") if w.get("has_custom_title") else None) or ""
+    directory = directory or w.get("current_directory") or ""
+    with locked("group"):
+        now = groups()
+        inside = next((g["name"] for g in now if ws in g.get("member_workspace_ids", []) + g.get("member_workspace_refs", [])), None)
+        if inside is not None and not force:
+            return "already in %s, left there" % inside
+        picked = pick_group(load_rules(), title, directory)
+        if picked is None:
+            return "no rule matches, left ungrouped"
+        name, color = picked
+        if name == inside:
+            return "already in %s" % name
+        if dry:
+            return "would go in %s" % name
+        ref = next((g["ref"] for g in now if g["name"] == name), None)
+        if ref is None:
+            # Without --from the group gets a header workspace of its own. A chat made the
+            # group's anchor would be drawn as the header and lose its row.
+            r = cmux("workspace-group", "create", "--name", name)
+            found = re.search(r"workspace_group:\d+", r.stdout)
+            if r.returncode != 0 or found is None:
+                sys.exit("cmux-sidebar: could not create the group %s: %s" % (name, r.stderr.strip()))
+            ref = found.group()
+        r = cmux("workspace-group", "add", "--group", ref, "--workspace", ws)
+        if r.returncode != 0:
+            sys.exit("cmux-sidebar: could not add to %s: %s" % (name, r.stderr.strip()))
+    if color:
+        cmux("workspace-action", "--workspace", ws, "--action", "set-color", "--color", color)
+    return "moved to %s" % name
+
+
+# ---- notes under a row's title
+
+def set_notes(ws, pairs):
+    """Merges notes into the workspace's progress label, the one free text a custom sidebar can
+    read. Percent-encoded, because cmux's socket drops a backslash before a quote. False when
+    some other tool is showing a real progress bar there."""
+    with locked("note"):
+        r = cmux("sidebar-state", "--workspace", ws)
+        if r.returncode != 0:
+            return False
+        line = next((l[len("progress="):] for l in r.stdout.splitlines() if l.startswith("progress=")), "none")
+        label = "" if line == "none" or " " not in line else line.split(" ", 1)[1]
+        if line != "none" and not label.startswith(NOTES):
+            return False
+        notes = dict(parse_qsl(label[len(NOTES):], keep_blank_values=True))
+        for key, text in pairs.items():
+            text = " ".join(text.split())
+            if text:
+                notes[key] = text
+            else:
+                notes.pop(key, None)
+        if notes:
+            text = NOTES + "&".join("%s=%s" % (quote(k, safe=""), quote(v, safe="")) for k, v in notes.items())
+            return cmux("set-progress", "0", "--label", text, "--workspace", ws).returncode == 0
+        return line == "none" or cmux("clear-progress", "--workspace", ws).returncode == 0
+
+
+def summary_of(message):
+    """The first sentence of a reply, without markdown, cut at a word to fit a row (34 characters)."""
+    fenced = False
+    for line in (message or "").splitlines():
+        s = line.strip()
+        if s.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or not s or s.startswith(("#", "|", ">", "`★", "`─")):
+            continue
+        s = re.sub(r"[*_`]+", "", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)).lstrip("-• ").strip()
+        m = re.match(r"(.+?[.!?])(\s|$)", s)
+        s = m.group(1) if m else s
+        if len(s) > 34:
+            s = s[:33].rsplit(" ", 1)[0].rstrip(",;:-") + "…"
+        if s:
+            return s
+    return ""
+
+
+def hook():
+    """SessionStart groups the chat's workspace; every prompt and reply stamps its notes.
+    Always exits 0: the sidebar must never block a chat."""
+    try:
+        event = json.load(sys.stdin)
+        ws = os.environ.get("CMUX_WORKSPACE_ID")
+        if not ws:
+            return
+        kind = event.get("hook_event_name")
+        if kind == "SessionStart":
+            group_workspace(ws, directory=event.get("cwd"))
+        notes = {"agent": "claude", "last": time.strftime("%I:%M %p").lstrip("0")}
+        if kind == "Stop":
+            text = summary_of(event.get("last_assistant_message"))
+            if text:
+                notes["summary"] = text
+        set_notes(ws, notes)
+    except (Exception, SystemExit) as e:
+        print("cmux-sidebar hook: %s" % e, file=sys.stderr)
+
+
+# ---- install
+
+def link(path, target):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() and path.resolve() == target.resolve():
+        return
+    if path.is_symlink() or path.exists():
+        sys.exit("cmux-sidebar: %s already exists and is something else; move it first" % path)
+    path.symlink_to(target)
+    print("linked   %s" % path)
+
+
+def add_hooks():
+    path = SETTINGS.resolve()
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    hooks, added = settings.setdefault("hooks", {}), []
+    for event in EVENTS:
+        entries = hooks.setdefault(event, [])
+        if not any(h.get("command") == HOOK for e in entries for h in e.get("hooks", [])):
+            entries.append({"hooks": [{"type": "command", "command": HOOK, "timeout": 30, "async": True}]})
+            added.append(event)
+    if not added:
+        print("hooks    already in %s" % path)
+        return
+    if path.exists():
+        backup = path.with_name("%s.bak-%d" % (path.name, time.time()))
+        shutil.copy2(path, backup)
+        print("backup   %s" % backup)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+    print("hooks    %s added to %s" % (", ".join(added), path))
+
+
+def install(name, with_hooks, skill_only):
+    link(HOME / ".claude/skills/cmux-sidebar", SKILL)
+    link(LINK, Path(__file__).resolve())
+    if skill_only:
+        return
+    target = HOME / ".config/cmux/sidebars" / (name + ".js")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = (REPO / "sidebar.js").read_text()
+    if target.exists() and target.read_text() != source:
+        # A file with its state filled in belongs to a generator, which would overwrite this copy.
+        if "// @widget-state" in target.read_text() and "const WIDGET_STATE = null; // @widget-state" not in target.read_text():
+            sys.exit("cmux-sidebar: %s is written by another tool here; pick another --name" % target)
+        shutil.copy2(target, target.with_name(target.name + ".bak"))
+    target.write_text(source)
+    r = cmux("sidebar", "validate", name)
+    print("sidebar  %s" % (r.stdout.strip().splitlines() or [r.stderr.strip()])[0])
+    if r.returncode != 0:
+        sys.exit(1)
+    if with_hooks:
+        add_hooks()
+    print("\nShow it with:  cmux sidebar select %s" % name)
+
+
+def doctor():
+    def say(ok, what, fix=""):
+        print("%s  %s%s" % ("ok " if ok else "no ", what, "" if ok or not fix else "  (%s)" % fix))
+    say(cmux("workspace-group", "list", "--json").returncode == 0, "cmux answers", "is it running?")
+    say((HOME / ".claude/skills/cmux-sidebar").resolve() == SKILL, "skill linked", "cmux-sidebar install")
+    source = (REPO / "sidebar.js").read_text()
+    files = [p for p in (HOME / ".config/cmux/sidebars").glob("*.js") if p.read_text() == source]
+    say(bool(files), "sidebar installed and current" + (": " + files[0].stem if files else ""), "cmux-sidebar update, unless another tool builds it here")
+    text = SETTINGS.read_text() if SETTINGS.exists() else ""
+    say(json.dumps(HOOK)[1:-1] in text, "hooks installed", "cmux-sidebar install --hooks, unless local.md names others")
+    say((CONFIG / "groups.json").exists(), "own group rules", "grouping by git repo")
+    say((CONFIG / "local.md").exists(), "notes for this machine", "optional: %s" % (CONFIG / "local.md"))
+
+
+def check(base):
+    """Fails when lines added since BASE, or their commit messages, hold a word that is private here."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True).stdout
+    rules = load_rules()
+    words = {HOME.name, *rules.get("private_words", []), *(g["name"] for g in rules.get("groups", []))}
+    words |= {g["name"] for g in groups()}
+    words -= set(rules.get("public_words", []))
+    added = [l[1:] for l in git("diff", "--unified=0", base).splitlines() if l.startswith("+") and not l.startswith("+++")]
+    for name in git("ls-files", "--others", "--exclude-standard").splitlines():
+        try:
+            added += (REPO / name).read_text().splitlines()
+        except UnicodeDecodeError:
+            pass
+    added += git("log", "--format=%B", base + "..HEAD").splitlines()
+    pattern = re.compile(r"/(?:Users|home)/(?!you\b)\w+|" + "|".join(r"(?<!\w)%s(?!\w)" % re.escape(w) for w in sorted(words) if w), re.I)
+    found = [l.strip() for l in added if pattern.search(l)]
+    for l in found:
+        print("private?  %s" % l[:140])
+    pictures = [n for n in (git("diff", "--name-only", base) + git("ls-files", "--others", "--exclude-standard")).splitlines()
+                if n.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".mp4"))]
+    for n in pictures:
+        print("look at   %s  (every word in it is published)" % n)
+    print("%d added lines, %d words looked for, %d found" % (len(added), len(words), len(found)))
+    return 1 if found else 0
+
+
+def main():
+    p = argparse.ArgumentParser(prog="cmux-sidebar", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("install")
+    a.add_argument("--hooks", action="store_true")
+    a.add_argument("--skill-only", action="store_true")
+    a.add_argument("--name", default="custom")
+    a = sub.add_parser("update")
+    a.add_argument("--name", default="custom")
+    sub.add_parser("doctor")
+    sub.add_parser("hook")
+    a = sub.add_parser("group")
+    a.add_argument("workspace", nargs="?", default=os.environ.get("CMUX_WORKSPACE_ID"))
+    a.add_argument("--title")
+    a.add_argument("--dir")
+    a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--force", action="store_true")
+    a = sub.add_parser("note")
+    a.add_argument("workspace")
+    a.add_argument("pairs", nargs="+")
+    a = sub.add_parser("check")
+    a.add_argument("base", nargs="?", default="origin/main")
+    o = p.parse_args()
+    if o.cmd == "install":
+        install(o.name, o.hooks, o.skill_only)
+    elif o.cmd == "update":
+        subprocess.run(["git", "-C", str(REPO), "pull", "--ff-only"], check=True)
+        install(o.name, False, False)
+    elif o.cmd == "doctor":
+        doctor()
+    elif o.cmd == "hook":
+        hook()
+    elif o.cmd == "group":
+        if not o.workspace:
+            sys.exit("cmux-sidebar: not in a cmux terminal, so name a workspace")
+        print(group_workspace(o.workspace, o.title, o.dir, o.dry_run, o.force))
+    elif o.cmd == "note":
+        if len(o.pairs) % 2:
+            sys.exit("cmux-sidebar: notes come in KEY TEXT pairs")
+        if not set_notes(o.workspace, dict(zip(o.pairs[::2], o.pairs[1::2]))):
+            sys.exit("cmux-sidebar: not written: no such workspace, or it shows a real progress bar")
+    elif o.cmd == "check":
+        sys.exit(check(o.base))
+
+
+if __name__ == "__main__":
+    main()

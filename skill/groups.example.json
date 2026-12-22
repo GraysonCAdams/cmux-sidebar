@@ -1,0 +1,9 @@
+{
+  "groups": [
+    { "name": "Website", "color": "Blue", "paths": ["~/code/website*"], "titles": ["website*"] },
+    { "name": "Docs", "color": "Purple", "paths": ["~/code/handbook"], "titles": ["docs*"] }
+  ],
+  "default": "repo",
+  "private_words": ["Example Client", "example.internal"],
+  "public_words": ["Website", "Docs"]
+}

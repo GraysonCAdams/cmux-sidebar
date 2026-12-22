@@ -1,5 +1,13 @@
 # cmux-sidebar (Grayson's fork)
 
+<p>
+<img src="pictures/sidebar.png" width="278" alt="The sidebar: three groups, a selected chat, one at work, one waiting on an answer and two dimmed ones">
+<img src="pictures/picker.png" width="278" alt="The new-chat picker open under a group">
+<img src="pictures/picker-filter.png" width="278" alt="The picker filtering chats by a typed word">
+</p>
+
+The names in these pictures are made up. To use it on your Mac, see [Install on any Mac](#install-on-any-mac).
+
 This fork of [312-dev/cmux-sidebar-template](https://github.com/312-dev/cmux-sidebar-template) is Grayson's own sidebar. It keeps the replica and changes a few things, each marked "Personal" in `sidebar.js`:
 
 - `SETTINGS` match his `cmux.json`: compact agent status, trailing badge and spinner, every detail line off.
@@ -28,6 +36,8 @@ To check a change, compare the same scroll in both directions with the same expa
 
 ### Tests
 
+`python3 -m unittest discover -s tests` checks the `cmux-sidebar` command against a stand-in cmux and a temporary home folder.
+
 `node --test tests/` runs `sidebar.js` on the runtime prelude inside `/Applications/cmux.app` with the host stubbed, and checks what the new-chat picker does for every way its field can end, for a reload, and for drags across it.
 
 ### Install
@@ -36,20 +46,28 @@ The account and sandbroker state can't reach a custom sidebar through cmux's dat
 
 Select it from the sidebar toggle button's right-click menu, or with `cmux sidebar select grayson`.
 
-### Install without the helper scripts
+### Install on any Mac
 
-`sidebar.js` also works alone, on a Mac that has cmux but not the dotfiles:
+This needs cmux, git and Python 3.9 or later, and none of the dotfiles:
 
 ```sh
 git clone https://github.com/GraysonCAdams/cmux-sidebar.git
 cd cmux-sidebar
-mkdir -p ~/.config/cmux/sidebars
-cp sidebar.js ~/.config/cmux/sidebars/custom.js
-cmux sidebar validate custom
+skill/scripts/cmux-sidebar install --hooks
 cmux sidebar select custom
 ```
 
-To update, run `git pull` and copy the file again. The All and Active tabs, spinner, bell, wash, unread badges, group headers and row menus need nothing else. Without the helpers there are no usage tiles, vault lines, coordinator wands, dimmed rows, chat tab counts, `summary` notes or agent glyphs. Active then keeps only chats at work or waiting on input, its tab goes back to All when cmux reloads the file, and the hover `+` opens a plain workspace in the group.
+`install` copies `sidebar.js` to `~/.config/cmux/sidebars/custom.js`, links the skill into `~/.claude/skills`, and links the `cmux-sidebar` command into `~/.local/bin`. `--hooks` adds three entries to `~/.claude/settings.json`, after a backup, so that Claude Code chats started inside cmux put themselves in a group and write the `summary`, `last` and agent icon of their row. Leave it off to skip those. `cmux-sidebar update` pulls and installs again, and `cmux-sidebar doctor` says what is set up.
+
+Chats are grouped by git repo until `~/.config/cmux-sidebar/groups.json` gives other rules; `skill/groups.example.json` shows the shape. That file stays on the machine, so its names never reach this repo.
+
+Not included: the usage tiles, vault lines, coordinator wands, dimmed rows, chat tab counts and the closed chats in the new-chat picker, which need the dotfiles' generator. Active then keeps only chats at work or waiting on input, its tab goes back to All when cmux reloads the file, and the hover `+` opens a plain workspace in the group.
+
+### The skill
+
+[`skill/SKILL.md`](skill/SKILL.md) teaches Claude Code to work with cmux and this sidebar: find and name rows, message another chat, use groups and auto-grouping, write the lines under a title, and change or publish the sidebar. Every machine links to its own clone, so an improvement made on one reaches the others with `cmux-sidebar update`. What is true on one machine only goes in its `~/.config/cmux-sidebar/local.md`, which the skill reads first.
+
+This repo is public. `cmux-sidebar check` looks through unpublished changes and commit messages for home paths, this machine's group names and any `private_words` in `groups.json`.
 
 ---
 
