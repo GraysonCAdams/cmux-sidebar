@@ -1804,7 +1804,7 @@ function outstandingCount(w) {
 
 // Personal: the orchestrator card. A click selects the chat and reads it, as a
 // plain row click does. It has no menu, no drag and no rename, so it stays first.
-// Teal marks it: a full-height rail, a light wash and a larger hexagon,
+// Teal marks it: a full-height rail, a light wash and a larger agent glyph,
 // with the status (bell, spinner, unread badge) at the trailing edge and the
 // note lines starting under the title text.
 function orchestratorRow() {
@@ -1817,7 +1817,7 @@ function orchestratorRow() {
     const working = () => agentRunning(w()) || spinnerKind(lead());
     const titleIndent = M.orchestratorGlyphSide + M.orchestratorGlyphTitleSpacing;
     const titleLine = HStack({ spacing: 0 }, [
-      Image(AGENT_GLYPHS.codex).font(M.orchestratorGlyphFontSize).weight("bold")
+      Image(() => agentGlyph(w()) ?? "circle").font(M.orchestratorGlyphFontSize).weight("bold")
         .color(() => (sel() ? C.selected : ORCHESTRATOR_TEAL))
         .frame({ width: M.orchestratorGlyphSide, height: M.orchestratorGlyphSide }),
       Gap(M.orchestratorGlyphTitleSpacing),
