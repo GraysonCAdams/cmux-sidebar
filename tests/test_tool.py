@@ -35,7 +35,7 @@ elif a[:2] == ["agent", "message"]:
     s["messages"].append(m)
     print(json.dumps(m))
 elif a[:2] == ["agent", "inbox"]:
-    print(json.dumps({"messages": [m for m in s["messages"] if m["recipient_surface_id"] == opt("--surface") and ("--state" not in a or m["state"] == opt("--state"))]}))
+    print(json.dumps({"messages": [m for m in s["messages"] if opt("--surface") in (m["recipient_surface_id"], m.get("sender_surface_id")) and ("--state" not in a or m["state"] == opt("--state"))]}))
 elif a[:2] == ["workspace-group", "list"]: print(json.dumps({"groups": s["groups"]}))
 elif a[:2] == ["workspace", "list"]: print(json.dumps({"workspaces": s["workspaces"]}))
 elif a[:2] == ["workspace-group", "create"]:
@@ -603,7 +603,7 @@ class Chats(Case):
         self.chat("lead", "site")
         for sid, kw in (("busy", {"busy": True}), ("asks", {"asks": True}), ("mail", {}), ("done", {})):
             self.chat(sid, "site-" + sid, **kw)
-        self.put(messages=[{"id": "x", "state": "queued", "recipient_surface_id": "S-mail"}])
+        self.put(messages=[{"id": "x", "state": "queued", "recipient_surface_id": "S-mail", "sender_surface_id": "S-done"}])
         for name, why in (("site", "coordinates"), ("site-busy", "at work"), ("site-asks", "waiting on an answer"), ("site-mail", "1 undelivered")):
             self.assertIn(why, self.fails("close", name))
         self.assertFalse([c for c in self.get("calls") if "close" in c])

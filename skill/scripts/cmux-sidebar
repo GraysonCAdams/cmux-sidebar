@@ -457,8 +457,9 @@ def note_down(group, text):
 
 
 def inbox(surface, *more):
-    """cmux's messages for one surface, or None when it does not answer."""
-    return (cmux_json("agent", "inbox", "--surface", surface, "--limit", "300", "--json", *more) or {}).get("messages")
+    """cmux's messages to one surface, or None when it does not answer. cmux lists those it sent too."""
+    got = cmux_json("agent", "inbox", "--surface", surface, "--limit", "300", "--json", *more)
+    return got and [m for m in got["messages"] if m["recipient_surface_id"] == surface]
 
 
 def tell(text, to):
