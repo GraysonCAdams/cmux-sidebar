@@ -1538,7 +1538,7 @@ function groupEditRow(groupId) {
 // other counted account is below the switch lines, refill the soonest reset
 // of a counted account with usage (the points that account gets back and
 // "7 PM" today or "Dec 24"), fablePct the Fable weekly percent averaged over
-// them, pace the points an hour over the last 24 hours, and trend whether
+// them (100 for one at its overall weekly line), pace the points an hour over the last 24 hours, and trend whether
 // that pace runs them dry before their last reset even with resets refilling
 // them (null under an hour of history). A percent is null when cswap has no
 // reading.
@@ -1806,7 +1806,8 @@ function takesWash(agent) {
 
 // Claude over all the accounts that count (claude-swap still fetches their
 // usage): the combined weekly percent and bar, a thin "Fable" bar for the
-// Fable weekly cap averaged over them, then the active account's percent,
+// Fable weekly cap averaged over them (an account out of weekly room counts
+// as 100), then the active account's percent,
 // red with "last with room" when no other account is below the switch lines,
 // and the next refill in green ("+99% at 7 PM"). The active account's short
 // label is the tooltip. Display only: a tap does nothing.
