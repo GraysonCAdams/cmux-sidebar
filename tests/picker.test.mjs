@@ -348,6 +348,13 @@ const move = (h, key, index, extra = {}) => {
   return h.calls.splice(0).map((c) => [c.method, c.params.group_id ?? c.params.index ?? JSON.parse(c.params.workspace_ids).join()]);
 };
 
+test("the Active tab keeps an idle coordinator while a chat in its group is active", () => {
+  const rows = (recent) => new Host({ state: { ...STATE(), coordinators: ["w-two", "w-three"], recent }, filter: "active" }).keys().map((k) => k.replace(/^(w-\w+):.*/, "$1"));
+  assert.deepEqual(rows(["w-one"]), ["h:g1", "w-two", "w-one"]);
+  assert.deepEqual(rows(["w-two"]), ["h:g1", "w-two"]);
+  assert.deepEqual(rows([]), []);
+});
+
 test("a drag with the panel open lands where it does with it closed, and closes it", async () => {
   // Closed: h:g1 one two h:g2 three. Open: h:g1 p:g1 one two h:g2 three.
   for (const [key, shut, side] of [["w-two", 1, "above"], ["w-three", 1, "above"], ["w-three", 2, "above"], ["w-one", 4, "above"]]) {

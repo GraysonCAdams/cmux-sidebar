@@ -576,7 +576,8 @@ const isActiveChat = (w) => live(w) || decisionsOf(w) > 0 || (WIDGET_STATE?.rece
 // starts every signal over. WIDGET_STATE is declared below, so it is read late.
 const [tappedFilter, setFilter] = signal(null);
 const filter = () => tappedFilter() ?? (WIDGET_STATE?.filter === "active" ? "active" : "all");
-const listed = (w) => filter() === "all" || isActiveChat(w);
+// A coordinator is listed with any active chat of its group, idle or not.
+const listed = (w) => filter() === "all" || isActiveChat(w) || (isCoordinatorRow(w) && membersOf(w.group).some(isActiveChat));
 
 function chooseFilter(next) {
   if (filter() === next) return;
