@@ -201,7 +201,7 @@ const M = {
   branchIconGap: 3,
   // Group header (SidebarWorkspaceGroupHeaderMetrics, base sizes).
   headerCornerRadius: 4,
-  headerPaddingVertical: 5, // 16 pt plus frame + 10 = 26 pt header
+  headerPaddingVertical: 5, // groupEditRow; the + (headerPlusFrame) gives a header its 26 pt
   headerPaddingTrailing: 10,
   headerChevronFontSize: 9,
   headerChevronFrame: 14,
@@ -217,7 +217,35 @@ const M = {
   headerUnreadPadH: 5,
   headerUnreadPadV: 1,
   headerPlusFontSize: 11,
-  headerPlusFrame: 16,
+  headerPlusFrame: 26, // the + is clickable over the whole header height
+  headerPlusPaddingTrailing: 5,
+  // Personal: the new-chat picker (pickerPanel) and its field in the header.
+  // Rows and track are the All / Active control's: 2 pt of padding, 4.5 pt
+  // row corners. The + sits under the header's folder and labels under its name.
+  pickerFieldGap: 9,
+  pickerFieldFontSize: 11.5,
+  pickerSearchFontSize: 9,
+  pickerSearchGap: 3.5, // a text field starts its text 2 pt in
+  pickerRowHeight: 24,
+  pickerRowPaddingTrailing: 8,
+  pickerPlusLeading: 16,
+  pickerPlusFrame: 14,
+  pickerTextLeading: 38, // pickerPlusLeading + pickerPlusFrame + 8
+  pickerFontSize: 12,
+  pickerAgeFontSize: 10.5,
+  pickerAgeGap: 8,
+  pickerSmallFontSize: 11, // "4 older" and "No chats match"
+  pickerDividerPaddingVertical: 4,
+  pickerDividerPaddingHorizontal: 8,
+  pickerPillFontSize: 10,
+  pickerPillHeight: 15,
+  pickerPillPaddingHorizontal: 5,
+  pickerPillCornerRadius: 4,
+  pickerReturnFontSize: 9,
+  pickerReturnFrame: 14,
+  pickerReturnGap: 5,
+  pickerMoreFontSize: 7,
+  pickerMoreGap: 3.5,
 };
 
 // --- colors --------------------------------------------------------------------
@@ -257,6 +285,10 @@ const C = {
   filterTrack: DARK ? "#FFFFFF0F" : "#0000000D",
   filterTab: DARK ? "#FFFFFF29" : "#FFFFFF",
   dueTip: DARK ? "#403E3C" : "#E6E4D9",
+  // Personal: the new-chat picker, on the same track and tab fills.
+  pickerName: DARK ? "#FFFFFFEB" : "#000000EB",
+  pickerDivider: DARK ? "#FFFFFF17" : "#00000017",
+  pickerPill: DARK ? "#FFFFFF24" : "#00000014",
   // Personal: wash on a row its agent highlighted (decision at 22%).
   highlightTint: "#DA702C38",
   error: DARK ? "#FF453A" : "#FF3B30", // systemRed
@@ -580,7 +612,8 @@ const ORCHESTRATOR_TITLE = "orchestrator";
 const isOrchestrator = (w) => !!w && (w.title ?? "").trim().toLowerCase() === ORCHESTRATOR_TITLE;
 const orchestratorWs = () => visibleWorkspaces().find(isOrchestrator) ?? null;
 
-// One flat entry list for the Reorderable: group headers (fixed) and rows.
+// One flat entry list for the Reorderable: group headers (fixed), the open
+// new-chat picker (fixed, under its header) and rows.
 // A group renders at its anchor's position; pinned groups and pinned
 // ungrouped workspaces float to the top, as in the built-in list.
 const flatEntries = computed(() => {
@@ -597,9 +630,11 @@ const flatEntries = computed(() => {
   });
   const groupSection = (g) => {
     // Active leaves out a group with no active chat, its header's own tabs included.
-    if (filter() === "active" && !membersOf(g.id).some(isActiveChat)) return [];
+    // One with the picker open stays.
+    if (filter() === "active" && !pickerIn(g.id) && !membersOf(g.id).some(isActiveChat)) return [];
     const hid = "h:" + g.id;
     const out = [{ kind: "header", id: hid + suffix(hid), groupId: g.id, editField: ed && ed.id === hid ? ed.field : null }];
+    if (pickerIn(g.id)) out.push({ kind: "picker", id: PICKER_KEY + g.id, groupId: g.id });
     if (!isCollapsed(g)) {
       for (const m of memberRowsOf(g.id)) out.push(wsEntry(m, g.id));
     }
@@ -727,11 +762,17 @@ const spinnerAngle = () => ((data.clock()?.epoch ?? SPINNER_EPOCH0) - SPINNER_EP
 const agentRunning = (w) => SETTINGS.showAgentActivity && (w?.agents ?? []).some((a) => a.status === "working");
 
 // --- drop resolution -----------------------------------------------------------------
-// `index` is the dragged row's slot in the flat list (headers included).
+// `index` is the dragged row's slot in the flat list (headers and an open
+// picker included).
 // `extra.side` resolves the ambiguous boundary slot ("above" nests with the row
-// above, "below" with the row below). Dragging a header moves its whole group.
+// above, "below" with the row below). Dragging a header, or the picker under it,
+// moves its whole group.
 function handleMove(id, index, extra) {
   const ws = visibleWorkspaces();
+  if (id.startsWith(PICKER_KEY)) {
+    handleMove("h:" + id.slice(PICKER_KEY.length), index - 1, extra); // its header's slot
+    return;
+  }
 
   if (extra && extra.block && id.startsWith("h:")) {
     const gid = id.slice(2);
@@ -785,10 +826,10 @@ function handleMove(id, index, extra) {
 
   let container;
   if (extra && extra.side === "below") {
-    container = nextAny && nextAny.kind === "ws" ? nextAny.groupId : null;
+    container = nextAny && nextAny.kind !== "header" ? nextAny.groupId : null;
   } else {
     container = prev ? prev.groupId : null;
-    if (prev && prev.kind === "header") {
+    if (prev && prev.kind !== "ws") {
       const g = groupById(prev.groupId);
       if (g && isCollapsed(g) && dragged.group !== g.id) container = null;
     }
@@ -1393,6 +1434,7 @@ function groupHeader(groupId) {
   const g = () => groupById(groupId) ?? { id: groupId, name: "", collapsed: false, pinned: false };
   const anchor = () => workspaceById(g().anchorId);
   const active = () => isSelected(anchor());
+  const picking = () => !!pickerIn(groupId);
   const compact = SETTINGS.compactAgentStatus;
   const rolled = () => (compact ? groupKind(g()) : null);
   const glyphOn = () => rolled() !== null && glyphSymbol(rolled()) !== null;
@@ -1419,7 +1461,7 @@ function groupHeader(groupId) {
     Gap(6),
     Text(() => g().name)
       .font(M.headerNameFontSize).weight("semibold")
-      .color(C.primary).opacity(() => (active() ? 1 : 0.9))
+      .color(C.primary).opacity(() => (active() || picking() ? 1 : 0.9))
       .lineLimit(1).truncation("tail")
       .paddingLeading(M.textFieldInset),
     // Anchor unread count: a capsule, 5 pt / 1 pt padding, 10 pt semibold.
@@ -1440,18 +1482,20 @@ function groupHeader(groupId) {
         .color(() => glyphColor(rolled(), false))
         .frame({ width: M.headerIconFontSize, height: M.headerIconFontSize }),
     ])),
-    Spacer({ minLength: 4 }),
+    pickerField(groupId),
+    If(() => !picking(), () => Spacer({ minLength: 4 })), // the field fills the width itself
+    // Turned 45 degrees, the + is the open picker's close mark.
     Image("plus").font(M.headerPlusFontSize).weight("medium").color(C.secondary)
+      .rotation(() => (picking() ? 45 : 0))
       .frame({ width: M.headerPlusFrame, height: M.headerPlusFrame })
       .help("New chat in group")
-      .showOnHover()
-      .onTap(() => newGroupChat(g())),
+      .showOnHover(() => !picking())
+      .onTap(() => plusTapped(g())),
   ])
-    .paddingTrailing(M.headerPaddingTrailing)
-    .paddingVertical(M.headerPaddingVertical)
-    .cornerRadius(M.headerCornerRadius)
-    .background(() => (active() ? C.headerActive : C.noWash))
-    .hoverBackground(() => (active() ? C.headerActive : C.noWash))
+    .paddingTrailing(M.headerPlusPaddingTrailing)
+    .cornerRadius(() => (picking() ? M.rowCornerRadius : M.headerCornerRadius))
+    .background(() => (active() || picking() ? C.headerActive : C.noWash))
+    .hoverBackground(() => (active() || picking() ? C.headerActive : C.noWash))
     .frame({ maxWidth: "infinity" })
     .fixed()
     .block("h:" + groupId)
@@ -1519,6 +1563,7 @@ function groupEditRow(groupId) {
 //   { fullScreen: true|false|null,
 //     gate: "<path to sandbroker-gate>",
 //     groupChat: "<path to claude-group-chat>",
+//     closed: { "<group name>": [{ n: name, r: record, at }] },
 //     dismiss: "<path to cmux-sidebar-dismiss>",
 //     account: { label, weeklyPct, combinedPct, counted, last,
 //                refill: { pct, at } | null, fablePct, pace,
@@ -1530,6 +1575,9 @@ function groupEditRow(groupId) {
 //     balance: { verdict: "offload"|"prefer-codex"|"throttle"|"balanced"|"unknown",
 //                takes: "claude"|"codex"|null, codexEmpty, codexReset, claudeEmpty },
 //     vaults: [{ name, state: "open"|"locked"|"unlocked"|"down"|"unknown", until }] }
+// `closed` is each group's closed chats that can be resumed, latest first, at
+// most 20: `n` is the name to show, `r` what `claude-group-chat --resume` takes
+// and `at` the epoch second of the last activity.
 // `account` is the Claude side, from claude-swap's files. An account counts
 // while claude-swap still fetches its usage without error (its last fetch
 // under an hour old). label is the signed-in account's short label, unique
@@ -1613,11 +1661,11 @@ function runGate(action, vault) {
   });
 }
 
-// Personal: the hover "+" on a group header starts a new Claude chat at the end
-// of that group: cmux makes the workspace there, focused, and its terminal runs
-// claude-group-chat, which starts the chat under dtach and attaches to it. Run
-// from the repo directly (no widget state), it makes a plain workspace in the
-// group, as the built-in does. A click on the header itself collapses or
+// Personal: starts a new chat at the end of a group: cmux makes the workspace
+// there, focused, and its terminal runs claude-group-chat, which starts the chat
+// under dtach and attaches to it. Run from the repo directly (no widget state),
+// it makes a plain workspace in the group, as the built-in does. The header's
+// "+" gets here through plusTapped; a click on the header itself collapses or
 // expands the group, like its chevron.
 function newGroupChat(group) {
   if (!group) return;
@@ -1628,6 +1676,281 @@ function newGroupChat(group) {
     initial_command: WIDGET_STATE.groupChat + " '" + group.name.replace(/'/g, "") + "'",
     focus: true,
   });
+}
+
+// --- new-chat picker (personal) -------------------------------------------------------
+// The "+" on a group header opens a panel under it: "New chat", then the
+// group's closed chats, which resume. The header holds a filter field; with text
+// in it the panel lists open chats too, which are jumped to. A group with no
+// closed chats, or a file with no widget state, starts a new chat at once.
+//
+// How the field ends decides most of this. cmux sends the same `submit` for
+// Return and for focus loss, and before it delivers any click in the sidebar it
+// takes the focus from the field (JSSidebarEngine.eventSink), so a click arrives
+// as `submit`, then `tap`, in one call stack. Acting on the submit would act
+// twice, and closing the panel on it would remove the clicked row's handler
+// before its tap. So a submit only sets `fieldEnd`, and settleField acts on it in
+// a later turn unless a click got there first (setPicker clears it): with text it
+// picks the first match, without it closes the panel.
+//
+// A reload of this file (cmux-sidebar-build, at most once a minute) starts the
+// picker closed. cmux drops the old field then, and a dropped field also sends
+// `submit`, to the new run of this file, where nothing handles it.
+const PICKER_KEY = "p:";
+const PICKER_ROWS = 6;
+let picker = null; // { groupId, seq, query, rows, all }
+let pickerSeq = 0;
+let fieldEnd = null; // the text the field ended with, not acted on yet
+let pickedAt = 0;
+const [pickerTick, setPickerTick] = signal(0);
+
+function setPicker(next) {
+  fieldEnd = null;
+  picker = next ? { ...next, seq: ++pickerSeq } : null;
+  setPickerTick(pickerTick() + 1);
+}
+
+function pickerIn(groupId) {
+  pickerTick();
+  return picker && picker.groupId === groupId ? picker : null;
+}
+
+// Closed chats resumed since this file loaded; the next build leaves them out.
+const resumed = new Set();
+const closedChats = (g) => (WIDGET_STATE?.closed?.[g?.name] ?? []).filter((c) => !resumed.has(c.r));
+
+// The group's name as chat names start with it ("app-feature").
+const groupPrefix = (g) => (g?.name ?? "").toLowerCase().replace(/ /g, "-") + "-";
+
+// What the panel lists: closed chats, or with a query every chat of the group
+// whose name contains it, those where it starts the name or a word first.
+function pickerMatches(g, query) {
+  const q = query.trim().toLowerCase();
+  const closed = closedChats(g).map((c) => ({ name: c.n, ref: c.r, at: c.at }));
+  if (!q) return closed;
+  const open = membersOf(g.id).filter((w) => w.id !== g.anchorId).map((w) => ({ name: w.title ?? "", wsId: w.id }));
+  const rank = (name) => {
+    const n = name.toLowerCase();
+    const at = n.indexOf(q);
+    if (at < 0) return -1;
+    const own = n.startsWith(groupPrefix(g)) ? n.slice(groupPrefix(g).length) : n;
+    return own.startsWith(q) ? 0 : (at === 0 || /[-. ]/.test(n[at - 1]) ? 1 : 2);
+  };
+  return [...open, ...closed].map((c) => ({ ...c, rank: rank(c.name) }))
+    .filter((c) => c.rank >= 0).sort((a, b) => a.rank - b.rank);
+}
+
+function plusTapped(g) {
+  if (picker?.groupId === g.id) setPicker(null);
+  else if (closedChats(g).length === 0) newGroupChat(g);
+  else setPicker({ groupId: g.id, query: "", rows: Math.min(PICKER_ROWS, closedChats(g).length), all: false });
+}
+
+function pickChat(g, chat) {
+  setPicker(null);
+  const w = chat.wsId && workspaceById(chat.wsId);
+  if (w) handleRowClick(w, null);
+  else if (chat.ref) resumeChat(g, chat.ref);
+}
+
+// Resumes a closed chat at the end of its group, the way newGroupChat starts one.
+function resumeChat(g, ref) {
+  if (resumed.has(ref)) return;
+  resumed.add(ref);
+  const quoted = (s) => "'" + s.replace(/'/g, "") + "'";
+  cmux("workspace.create", {
+    group_id: g.id,
+    group_placement: "end",
+    initial_command: WIDGET_STATE.groupChat + " --resume " + quoted(ref) + " " + quoted(g.name),
+    focus: true,
+  });
+}
+
+function fieldEnded(text) {
+  fieldEnd = text ?? "";
+  nextTurn(settleField);
+}
+
+function settleField() {
+  if (fieldEnd === null) return;
+  const text = fieldEnd;
+  fieldEnd = null;
+  const g = groupById(picker.groupId);
+  const first = g && text.trim() ? pickerMatches(g, text)[0] : null;
+  if (first) pickChat(g, first);
+  else setPicker(null);
+}
+
+// A sidebar has no timers, and promise jobs run before cmux delivers the click
+// that ended the field. A WebAssembly compile (here of an empty module) settles
+// from the run loop, after it. Should that ever be missing, the clock's next
+// tick, up to a second later, settles the field.
+function nextTurn(fn) {
+  try {
+    WebAssembly.compile(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])).then(fn, fn);
+  } catch (e) {
+    // No WebAssembly: left to the clock.
+  }
+}
+computed(() => { data.clock(); settleField(); });
+
+// Every click and drop goes through here. One that leaves the picker as it was
+// is on something else, a chat row say: it does its own work and the picker
+// closes, whatever its field held. A second click right after a pick is a
+// double-click's, on whatever row has slid under the pointer.
+const DOUBLE_CLICK_MS = 400;
+const deliver = globalThis.__dispatch;
+globalThis.__dispatch = (nodeId, event, json) => {
+  if (!["tap", "doubletap", "move"].includes(event)) { deliver(nodeId, event, json); return; }
+  if (Date.now() - pickedAt < DOUBLE_CLICK_MS) return;
+  const before = picker;
+  deliver(nodeId, event, json);
+  if (picker && picker === before) setPicker(null);
+};
+
+const picked = (act) => () => { pickedAt = Date.now(); act(); };
+
+// "now", "12m", "3h", "Yesterday", "Sun", "Dec 12".
+function shortAge(epoch) {
+  const minutes = Math.floor((nowEpoch() - epoch) / 60);
+  if (minutes < 60) return minutes < 1 ? "now" : minutes + "m";
+  const midnight = new Date(nowEpoch() * 1000).setHours(0, 0, 0, 0) / 1000;
+  if (epoch >= midnight) return Math.floor(minutes / 60) + "h";
+  const d = new Date(epoch * 1000);
+  const days = Math.round((midnight - new Date(d).setHours(0, 0, 0, 0) / 1000) / 86400);
+  if (days === 1) return "Yesterday";
+  return days < 7 ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] : dayAndClock(epoch).split(",")[0];
+}
+
+// The filter field, in the header after the group's name. cmux gives it the
+// keyboard only if the click that opened the picker created it, and its text
+// cannot be set once it is up, so it is keyed by the picker's seq: "older" puts
+// up a new one, with the text so far, to get the focus back.
+function pickerField(groupId) {
+  return ForEach({ items: () => [pickerIn(groupId)].filter(Boolean).map((p) => p.seq), key: String }, () =>
+    HStack({ spacing: 0 }, [
+      Gap(M.pickerFieldGap),
+      Image("magnifyingglass").font(M.pickerSearchFontSize).weight("medium").color(C.secondary),
+      Gap(M.pickerSearchGap),
+      TextField(picker.query, {
+        placeholder: "Find a chat",
+        onEdit: (t) => {
+          picker = { ...picker, query: t ?? "" };
+          setPickerTick(pickerTick() + 1);
+        },
+        onSubmit: fieldEnded,
+        onCancel: () => setPicker(null),
+      }).font(M.pickerFieldFontSize).frame({ maxWidth: "infinity" }),
+    ]));
+}
+
+// One row of the panel. `lit` marks the chat Return picks: filled until the
+// pointer enters the panel, whose hover then lights rows one at a time.
+function pickerRow(content, onTap, lit) {
+  const row = HStack({ spacing: 0 }, [
+    // The host draws a background before it applies a frame's height, so the
+    // height is on a stack inside.
+    HStack({ spacing: 0 }, content).frame({ maxWidth: "infinity", height: M.pickerRowHeight }),
+  ])
+    .cornerRadius(M.filterTabCornerRadius)
+    .background(C.noWash)
+    .hoverBackground(C.filterTab)
+    .frame({ maxWidth: "infinity" })
+    .onTap(onTap);
+  if (!lit) return row;
+  return ZStack({}, [
+    If(lit, () => RoundedRectangle({ cornerRadius: M.filterTabCornerRadius }).fill(C.filterTab)
+      .frame({ maxWidth: "infinity", height: M.pickerRowHeight }).hideOnHover()),
+    row,
+  ]);
+}
+
+function pickerPanel(groupId) {
+  const g = () => groupById(groupId);
+  // The last open state, so the panel folds away with what it showed.
+  let last = picker;
+  const p = () => (last = pickerIn(groupId) ?? last);
+  const matches = () => (g() ? pickerMatches(g(), p().query) : []);
+  // Every match when they fit PICKER_ROWS, else one fewer and "N older".
+  const shown = () => {
+    const all = matches();
+    return p().all || all.length <= PICKER_ROWS ? all : all.slice(0, PICKER_ROWS - 1);
+  };
+  const hidden = () => matches().length - shown().length;
+  const filtering = () => p().query.trim() !== "";
+  const keyOf = (c) => c?.wsId ?? c?.ref;
+  // Filtering never makes the panel shorter than it opened.
+  const lines = () => Math.max(p().rows, shown().length + (hidden() > 0 ? 1 : 0));
+
+  const newChat = pickerRow([
+    Gap(M.pickerPlusLeading),
+    Image("plus").font(M.headerPlusFontSize).weight("medium").color(C.primary)
+      .frame({ width: M.pickerPlusFrame, height: M.pickerPlusFrame }),
+    Gap(M.pickerTextLeading - M.pickerPlusLeading - M.pickerPlusFrame),
+    Text("New chat").font(M.pickerFontSize).weight("semibold").color(C.primary).lineLimit(1),
+    Spacer({ minLength: 0 }),
+  ], picked(() => { setPicker(null); newGroupChat(g()); }));
+
+  const chatRow = (item) => {
+    const lit = () => filtering() && keyOf(shown()[0]) === keyOf(item());
+    const prefixed = () => (item()?.name ?? "").toLowerCase().startsWith(groupPrefix(g()));
+    const cut = () => (prefixed() ? groupPrefix(g()).length : 0);
+    return pickerRow([
+      Gap(M.pickerTextLeading),
+      If(prefixed, () => Text(() => (item()?.name ?? "").slice(0, cut()))
+        .font(M.pickerFontSize).color(C.secondary).lineLimit(1).fixedSize("horizontal")),
+      Text(() => (item()?.name ?? "").slice(cut()))
+        .font(M.pickerFontSize).weight("medium").color(C.pickerName).lineLimit(1).truncation("tail"),
+      Spacer({ minLength: M.pickerAgeGap }),
+      item().wsId
+        ? HStack({ spacing: 0 }, [
+          Text("Open").font(M.pickerPillFontSize).weight("semibold").color(C.primary)
+            .lineLimit(1).fixedSize("horizontal").frame({ height: M.pickerPillHeight }),
+        ]).paddingHorizontal(M.pickerPillPaddingHorizontal)
+          .background(C.pickerPill).cornerRadius(M.pickerPillCornerRadius).layoutPriority(2)
+        : Text(() => shortAge(item()?.at ?? 0)).font(M.pickerAgeFontSize).color(C.secondary)
+          .lineLimit(1).fixedSize("horizontal").layoutPriority(2),
+      If(lit, () => Group([
+        Gap(M.pickerReturnGap),
+        Image("return").font(M.pickerReturnFontSize).weight("medium").color(C.secondary)
+          .frame({ width: M.pickerReturnFrame, height: M.pickerReturnFrame }),
+      ])),
+      Gap(M.pickerRowPaddingTrailing),
+    ], picked(() => pickChat(g(), item())), lit);
+  };
+
+  const more = () => pickerRow([
+    Gap(M.pickerTextLeading),
+    Text(() => hidden() + (filtering() ? " more" : " older")).font(M.pickerSmallFontSize).color(C.secondary).lineLimit(1),
+    Gap(M.pickerMoreGap),
+    Image("chevron.down").font(M.pickerMoreFontSize).weight("semibold").color(C.secondary),
+    Spacer({ minLength: 0 }),
+  ], () => setPicker({ ...picker, all: true }));
+
+  return VStack({ spacing: 0 }, [
+    newChat,
+    HStack({ spacing: 0 }, [Rectangle().fill(C.pickerDivider).frame({ maxWidth: "infinity", height: 1 })])
+      .paddingVertical(M.pickerDividerPaddingVertical)
+      .paddingHorizontal(M.pickerDividerPaddingHorizontal),
+    VStack({ spacing: 0 }, [
+      ForEach({ items: shown, key: keyOf }, chatRow),
+      If(() => hidden() > 0, more),
+      If(() => shown().length === 0, () => HStack({ spacing: 0 }, [
+        Gap(M.pickerTextLeading),
+        Text("No chats match").font(M.pickerSmallFontSize).color(C.secondary).lineLimit(1),
+        Spacer({ minLength: 0 }),
+      ]).frame({ maxWidth: "infinity", height: M.pickerRowHeight })),
+      Spacer({ minLength: 0 }),
+    ]).frame(() => ({ maxWidth: "infinity", height: lines() * M.pickerRowHeight })),
+  ])
+    .padding(M.filterPadding)
+    .cornerRadius(M.filterCornerRadius)
+    // The same fill on hover: it is there to track the pointer (pickerRow's `lit`).
+    .background(C.filterTrack)
+    .hoverBackground(C.filterTrack)
+    .frame({ maxWidth: "infinity" })
+    .fixed()
+    .block("h:" + groupId);
 }
 
 // One vault: lock glyph, name, and the expiry time while unlocked. A tap
@@ -2025,6 +2348,7 @@ sidebar(() =>
       { items: renderEntries, key: (e) => e.key, spacing: M.rowSpacing, onMove: moveEntry },
       (e) => {
         const entry = e(); // kind, ids and edit field are fixed per key
+        if (entry.kind === "picker") return pickerPanel(entry.groupId);
         if (entry.kind === "header") {
           return entry.editField ? groupEditRow(entry.groupId) : groupHeader(entry.groupId);
         }

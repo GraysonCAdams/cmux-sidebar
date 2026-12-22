@@ -6,7 +6,8 @@ This fork of [312-dev/cmux-sidebar-template](https://github.com/312-dev/cmux-sid
 - A clear gap (`M.railGlyphGap`, 6pt) between the color rail and the status glyph. The glyph slot is always reserved, so titles line up.
 - A spinner before the title while an agent works, and a bell after the title while it waits on input, with an amber wash on that row. Idle and finished rows draw no glyph; unseen output is a faint hollow dot. The spinner is the `progress.indicator` symbol turned on each data tick (about once a second), because a sidebar has no timers.
 - The unread count badge stays at the trailing edge in compact mode, where the built-in hides it.
-- A click on a group header collapses or expands it, like the chevron. The hover `+` starts a new Codex chat (Claude with `CLAUDE_GROUP_CHAT_AGENT=claude`) in a workspace at the end of that group (`claude-group-chat` in Grayson's dotfiles).
+- A click on a group header collapses or expands it, like the chevron. The hover `+` opens the new-chat picker, or starts a new chat at once in a group with no closed chats.
+- The new-chat picker is a panel under the header: `New chat`, then the group's five newest closed chats with their age, and `N older` for the rest. The `+` turns into its close mark. A field in the header takes the keyboard: typing filters the group's closed and open chats, open ones marked `Open`, and the first match is lit. `Return`, or clicking away, picks the lit chat; with nothing typed either only closes the panel. A closed chat resumes at the end of the group and an open one is selected. `Escape`, the close mark, a click on another row and a drop close it. The chats come from `cmux-sidebar-build` and both kinds start through `claude-group-chat` (Grayson's dotfiles: a Codex chat, or Claude with `CLAUDE_GROUP_CHAT_AGENT=claude`). Without them the `+` makes a plain workspace in the group.
 - A plain click on a row marks it read and hides its `summary` line until the hooks write a different one. Cmd- and Shift-clicks leave both. The click clears the stored note through `cmux-sidebar-dismiss` (Grayson's dotfiles), run in a hidden workspace the sidebar leaves out of its rows, so the summary stays gone when the file reloads.
 - The chat titled `orchestrator` is a card of its own above the groups: teal rail and wash, a larger agent glyph, its status at the trailing edge. Managed chats with the `orchestrated=1` note use the same teal on their agent glyph, while their rails keep the project color. Hover over a managed row to preview its `assignment` note over the title and status. The overlay fits two lines in compact rows or three when notes are present. It leaves the close button available and keeps the row height fixed. The number beside the title matches Needs review, excluding deprioritized items and counting each remaining feature, unassigned request or worker question once. It reads the workspace description `Outstanding: N`, hides at zero and stays independent of read status. It is left out of the drag list and has no menu, so it cannot be dragged, reordered, regrouped or unpinned from the sidebar; a click selects it (never multi-selects it).
 - A group's coordinator chat leads its group and has a teal wand (`wand.and.stars`) after its name, before the bell. `cmux-sidebar-build` says which rows those are (`coord rows`), so a new coordinator gets one with nothing to set.
@@ -24,6 +25,10 @@ The usage tiles and workspace rows share one scroll view. Each bar splits into t
 Workspace rows only create the controls they display. The list key tracks the presence of a pin, agent glyph, coordinator wand, due state, bell, badge and assignment preview. A change in any of those flags rebuilds the affected row. Counts, titles and preview text update in place. Drag events resolve the list key back to the workspace ID before calling cmux.
 
 To check a change, compare the same scroll in both directions with the same expanded groups and sidebar width. Count visible updates and gaps over 33 ms. Check title and note alignment, the close button on hover, unread badges and bar endpoints at the same width.
+
+### Tests
+
+`node --test tests/` runs `sidebar.js` on the runtime prelude inside `/Applications/cmux.app` with the host stubbed, and checks what the new-chat picker does for every way its field can end, for a reload, and for drags across it.
 
 ### Install
 
@@ -129,6 +134,8 @@ A few things about the runtime that cost time to find out:
 - There is no conditional view. `If(cond, build)` in this file is a keyed `ForEach` over zero or one item, and it works inside menus too.
 - `cmux(method, params)` sends every param as a string. cmux turns integer-looking strings into numbers and JSON array strings into arrays, and most verbs accept `"true"`/`"false"`, but a verb that insists on a JSON boolean can't be reached with one.
 - The custom-sidebar docs list `workspace.group.action` for group pin, unpin, ungroup and delete. On the desktop app in 0.65.2 that method doesn't exist (it is a mobile-only verb); use `workspace.group.pin`, `.unpin`, `.ungroup` and `.delete`.
+- A text field sends the same `submit` for Return and for losing focus, and cmux takes its focus before delivering any click in the sidebar, so a click arrives as `submit`, then `tap`. A submit handler that removes a view also removes the tap handler about to run. There are no timers to wait with and promise jobs run before the tap; a `WebAssembly.compile` promise settles after it.
+- A text field gets the keyboard only when the click being handled created it, and its text can't be set after that.
 - `.font()` takes a size or a text-style name (`body`, `caption`, ...). It does not take a font family.
 - The data refreshes about once a second. The file keeps local overrides for select, close, reorder, rename and collapse so clicks feel instant, and each override clears itself once the data agrees.
 
