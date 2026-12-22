@@ -15,10 +15,6 @@ This fork of [312-dev/cmux-sidebar-template](https://github.com/312-dev/cmux-sid
 - The `summary` and `last` notes under the title, drawn like the built-in's status pills and starting under the title text (after the pin and agent glyph). The hooks write them with `cmux-sidebar-note` (Grayson's dotfiles) into the workspace's progress label, since a custom sidebar can't read `cmux set-status`; `last` falls back to the last prompt time.
 - A band above the rows. First three shaded tiles, each with the 6 pt corners of a row. The forecast tile says when Claude and Codex run out together with work balanced between them: both sides' weekly room as one bank, drained at both sides' pace over the last 24 hours. When that comes before the resets the tile is washed red (`Both run out Dec 22`, `Slow to 57% of today's pace to last`), with a bar filled to the pace that lasts, a red tick at its end for today's pace, and both rates under it (`can keep 2.1/h`, `today 3.8/h`); when it lasts, the tile is plain and the bar shows today's pace against the fastest that lasts. The Claude tile shows the 7-day percent over all the accounts that count (claude-swap still fetches their usage without error, so a cancelled account drops out once its paid period ends), a thin `Fable` bar for the Fable weekly cap averaged over them (an account at its overall weekly line counts as 100%, since the rest of its Fable cannot be used before the reset), the signed-in account's percent (red with `last with room` when no other account is below claude-swap's switch lines) and the next refill in green (`+99% at 7 PM`). The Codex tile shows its weekly percent from the newest `rate_limits` reading in its session logs (`~/.codex/sessions`), its reset, and when its room runs out at its 24-hour pace working alone, red when that comes before the reset. The tile that takes new work gets a faint wash in its brand color: the side that is not forecast to run out on its own, or the one that runs out later when both are; agents read the same verdict with `usage-balance`. Then sandbroker: one line per vault with an unlock gate (a vault without one, such as Dev, never changes and gets no line), a lock glyph, and for an unlocked vault the time it relocks (amber under 60 minutes, red under 15). Tapping a gated vault opens a workspace running `sudo sandbroker unlock` or `lock`.
 
-![Built-in sidebar on the left, this fork on the right](screenshots/grayson-side-by-side.png)
-
-The screenshot overlays mock agent state on test workspaces to show the bell, wash, dot and times, and it predates the one-line-per-vault band (it shows `Dev` and `Prod 5:44 PM` on one line).
-
 Agent status, the spinner, the bell and the wash come from `agents[]` in cmux's sidebar data, which cmux fills from its Claude Code hook events. Grayson's hooks forward those events for his dtach chats too.
 
 ### Scroll performance
@@ -35,15 +31,26 @@ The account and sandbroker state can't reach a custom sidebar through cmux's dat
 
 Select it from the sidebar toggle button's right-click menu, or with `cmux sidebar select grayson`.
 
+### Install without the helper scripts
+
+`sidebar.js` also works alone, on a Mac that has cmux but not the dotfiles:
+
+```sh
+git clone https://github.com/GraysonCAdams/cmux-sidebar.git
+cd cmux-sidebar
+mkdir -p ~/.config/cmux/sidebars
+cp sidebar.js ~/.config/cmux/sidebars/custom.js
+cmux sidebar validate custom
+cmux sidebar select custom
+```
+
+To update, run `git pull` and copy the file again. The All and Active tabs, spinner, bell, wash, unread badges, group headers and row menus need nothing else. Without the helpers there are no usage tiles, vault lines, coordinator wands, dimmed rows, chat tab counts, `summary` notes or agent glyphs. Active then keeps only chats at work or waiting on input, its tab goes back to All when cmux reloads the file, and the hover `+` opens a plain workspace in the group.
+
 ---
 
 # cmux-sidebar-template
 
 A custom sidebar for [cmux](https://github.com/manaflow-ai/cmux) that copies the built-in workspace sidebar as closely as the custom-sidebar runtime allows: same row heights, insets, color rail, selection, group headers, status glyphs and right-click menus. It is meant as a starting point. Fork it, change the parts you care about, and keep everything else looking like cmux.
-
-![Built-in sidebar on the left, this replica on the right](screenshots/side-by-side.png)
-
-The built-in sidebar is on the left and this replica on the right, both showing the same window with compact agent status turned on. Separate shots: [built-in](screenshots/builtin.png), [replica](screenshots/replica.png). All three are 2x Retina captures.
 
 Tested with cmux 0.65.2 (build 113, tag `v0.65.2.2`). Custom sidebars are a beta feature; the runtime may change in later releases.
 
