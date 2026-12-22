@@ -720,7 +720,7 @@ class Installing(Case):
         for gone in (agent, built, self.home / ".local/bin/cmux-sidebar", self.home / ".claude/skills/cmux-sidebar", d / ".git/hooks/pre-push"):
             self.assertFalse(gone.exists() or gone.is_symlink(), gone)
         self.assertTrue(board.exists() and (self.home / ".config/cmux-sidebar/groups.json").exists())
-        self.run_tool("uninstall", tool=tool)  # nothing left to do
+        self.assertNotIn("removed", self.run_tool("uninstall", tool=tool).stdout)  # nothing left that is ours
 
 
 if __name__ == "__main__":
