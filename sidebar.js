@@ -111,6 +111,22 @@ const M = {
   // and the hollow dot for unseen output.
   bellFontSize: 10,
   bellTitleGap: 4,
+  // Personal: the wand after a group coordinator's name.
+  coordinatorGlyphFontSize: 10,
+  coordinatorGlyphSide: 13,
+  // Personal: a row due to be closed out, and the date it shows on hover.
+  dueOpacity: 0.45,
+  dueTipPaddingHorizontal: 5,
+  dueTipPaddingVertical: 1.5,
+  dueTipCornerRadius: 4,
+  // Personal: the All and Active tabs above the rows.
+  filterFontSize: 11,
+  filterTabPaddingVertical: 4,
+  filterPadding: 2,
+  filterCornerRadius: 6,
+  filterTabCornerRadius: 4.5,
+  filterMarginTop: 8,
+  filterMarginBottom: 8,
   unseenDotSize: 7,
   // Personal: note lines under the title (built-in status pill sizes).
   noteLineSpacing: 2,
@@ -237,6 +253,10 @@ const C = {
   unseenFaint: DARK ? "#FFFFFF66" : "#00000059",
   // Personal: wash on a row whose agent waits on input (needsInput at 12%).
   needsInputTint: "#FAB00A1F",
+  // Personal: the All and Active tabs, and a due row's date on hover.
+  filterTrack: DARK ? "#FFFFFF0F" : "#0000000D",
+  filterTab: DARK ? "#FFFFFF29" : "#FFFFFF",
+  dueTip: DARK ? "#403E3C" : "#E6E4D9",
   // Personal: wash on a row its agent highlighted (decision at 22%).
   highlightTint: "#DA702C38",
   error: DARK ? "#FF453A" : "#FF3B30", // systemRed
@@ -508,6 +528,31 @@ function toggleCollapse(g) {
   cmux(next ? "workspace.group.collapse" : "workspace.group.expand", { group_id: g.id });
 }
 
+// --- due rows and the All / Active filter (personal) --------------------------------
+// From cmux-sidebar-build: `due`, the last activity by workspace id of rows a
+// coordinator may close out (`coord stale`, less those with open pins), and
+// `recent`, rows with a chat at work or active in the last 10 minutes. A build
+// can be a minute old, so cmux's live state is read first.
+const live = (w) => (w?.agents ?? []).some((a) => a.status === "working" || a.status === "needs_input");
+const dueSince = (w) => (w && !live(w) && !decisionsOf(w) ? WIDGET_STATE?.due?.[w.id] ?? 0 : 0);
+// Active: at work, active in the last 10 minutes, or waiting on Grayson for an
+// answer (the bell) or a decision (an open pin).
+const isActiveChat = (w) => live(w) || decisionsOf(w) > 0 || (WIDGET_STATE?.recent ?? []).includes(w?.id);
+
+// A tap this load, else the saved choice in WIDGET_STATE: a reload of this file
+// starts every signal over. WIDGET_STATE is declared below, so it is read late.
+const [tappedFilter, setFilter] = signal(null);
+const filter = () => tappedFilter() ?? (WIDGET_STATE?.filter === "active" ? "active" : "all");
+const listed = (w) => filter() === "all" || isActiveChat(w);
+
+function chooseFilter(next) {
+  if (filter() === next) return;
+  setFilter(next);
+  if (WIDGET_STATE?.filterCmd) {
+    cmux("workspace.create", { title: FILTER_TITLE, initial_command: WIDGET_STATE.filterCmd + " " + next, focus: false });
+  }
+}
+
 // --- data helpers ------------------------------------------------------------------
 const groupById = (id) => (data.groups() ?? []).find((g) => g.id === id);
 const workspaceById = (id) => (data.workspaces() ?? []).find((w) => w.id === id);
@@ -515,11 +560,16 @@ const membersOf = (id) => visibleWorkspaces().filter((w) => w.group === id);
 // The anchor workspace IS the group header; it has no row of its own.
 // A group's coordinator chat (AGENTS.md "Group coordinators") leads its group:
 // its rows come first, in their own order, then the rest in theirs.
-const isCoordinatorRow = (w) => (WIDGET_STATE?.coordinators ?? []).includes(w.id);
+const isCoordinatorRow = (w) => !!w && (WIDGET_STATE?.coordinators ?? []).includes(w.id);
+// Its name is followed by a teal wand, the orchestrator's color.
+const COORDINATOR_GLYPH = "wand.and.stars";
+// Its due rows come last, the latest active of them first.
 const memberRowsOf = (id) => {
   const g = groupById(id);
-  const rows = membersOf(id).filter((w) => !g || w.id !== g.anchorId);
-  return [...rows.filter(isCoordinatorRow), ...rows.filter((w) => !isCoordinatorRow(w))];
+  const rows = membersOf(id).filter((w) => (!g || w.id !== g.anchorId) && listed(w));
+  const due = rows.filter(dueSince).sort((a, b) => dueSince(b) - dueSince(a));
+  const rest = rows.filter((w) => !dueSince(w));
+  return [...rest.filter(isCoordinatorRow), ...rest.filter((w) => !isCoordinatorRow(w)), ...due];
 };
 const isAnchor = (w) => !!w && (data.groups() ?? []).some((g) => g.anchorId === w.id);
 
@@ -546,6 +596,8 @@ const flatEntries = computed(() => {
     groupId,
   });
   const groupSection = (g) => {
+    // Active leaves out a group with no active chat, its header's own tabs included.
+    if (filter() === "active" && !membersOf(g.id).some(isActiveChat)) return [];
     const hid = "h:" + g.id;
     const out = [{ kind: "header", id: hid + suffix(hid), groupId: g.id, editField: ed && ed.id === hid ? ed.field : null }];
     if (!isCollapsed(g)) {
@@ -563,7 +615,7 @@ const flatEntries = computed(() => {
       if (seen.has(g.id) || !anchorHere) continue;
       seen.add(g.id);
       (g.pinned ? pinned : rest).push(...groupSection(g));
-    } else if (!w.group) {
+    } else if (!w.group && listed(w)) {
       (w.pinned ? pinned : rest).push(wsEntry(w, null));
     }
   }
@@ -813,6 +865,13 @@ function shortClock(epoch) {
   return ((h + 11) % 12 + 1) + ":" + String(d.getMinutes()).padStart(2, "0") + (h < 12 ? " AM" : " PM");
 }
 
+// "Dec 20, 9:41 PM".
+function dayAndClock(epoch) {
+  const d = new Date(epoch * 1000);
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+  return month + " " + d.getDate() + ", " + shortClock(epoch);
+}
+
 // Personal: a plain click on a row hides its summary until the hooks write a
 // new one. The note itself lives in cmux (the workspace's progress label), and
 // a custom sidebar cannot change it, so the click opens a hidden, unfocused
@@ -824,7 +883,8 @@ function shortClock(epoch) {
 // it.
 const DISMISS_TITLE = "cmux-sidebar-dismiss";
 // Titles of the hidden helper workspaces the sidebar opens; never shown as rows.
-const HIDDEN_TITLES = [DISMISS_TITLE, "cmux-sidebar-agent-window", "cmux-sidebar-close"];
+const FILTER_TITLE = "cmux-sidebar-filter";
+const HIDDEN_TITLES = [DISMISS_TITLE, FILTER_TITLE, "cmux-sidebar-agent-window", "cmux-sidebar-close"];
 const dismissedSummary = new Map();
 const [dismissTick, setDismissTick] = signal(0);
 
@@ -1027,6 +1087,8 @@ function rowLayout(w) {
   return {
     pin: !!w?.pinned,
     agent: !!agentGlyph(w),
+    coordinator: isCoordinatorRow(w),
+    due: dueSince(w),
     bell: SETTINGS.compactAgentStatus && titleBell(w),
     badge: (w?.unread ?? 0) > 0 || decisionsOf(w) > 0,
     assignment: notes.orchestrated === "1" && !!notes.assignment,
@@ -1121,14 +1183,20 @@ function workspaceRow(w, entry) {
         .color(() => (sel() ? C.selected80 : agentColor(w()) ?? C.secondary))
         .paddingTrailing(M.agentGlyphTitleSpacing)
         .frame({ width: M.accessorySide + M.agentGlyphTitleSpacing, height: M.accessorySide }),
-    // The title keeps its natural width so the bell sits right after it; the
-    // spacer takes the rest of the line.
+    // The title keeps its natural width so the coordinator's wand and the bell
+    // sit right after it; the spacer takes the rest of the line.
     Text(() => displayTitle(w()))
       .font(M.titleFontSize).weight("semibold")
       .color(fg(C.selected, C.primary))
       .lineLimit(1).truncation("tail")
       .paddingLeading(M.textFieldInset)
       .frame({ height: M.titleLineHeight }),
+    layout.coordinator &&
+      Image(COORDINATOR_GLYPH)
+        .font(M.coordinatorGlyphFontSize).weight("semibold")
+        .color(() => (sel() ? C.selected95 : ORCHESTRATOR_TEAL))
+        .frame({ width: M.coordinatorGlyphSide, height: M.coordinatorGlyphSide })
+        .marginLeading(M.bellTitleGap).layoutPriority(2),
     layout.bell &&
       Image(() => glyphSymbol("needsInput") ?? "bell.fill")
         .font(M.bellFontSize)
@@ -1154,7 +1222,8 @@ function workspaceRow(w, entry) {
     // drawn like the built-in's status pills (an 8 pt symbol and 10 pt text),
     // lined up with the title text. `last` falls back to the last prompt
     // time (latestAt) when no note has been set.
-    ForEach({ items: () => noteLines(w()), key: (n) => n.key }, (n) =>
+    // A due row is its title alone.
+    layout.due ? null : ForEach({ items: () => noteLines(w()), key: (n) => n.key }, (n) =>
       HStack({ spacing: M.noteIconGap }, [
         // The note key fixes its icon for the lifetime of this row.
         n().icon && Image(n().icon).font(M.noteIconFontSize).weight("medium")
@@ -1239,7 +1308,19 @@ function workspaceRow(w, entry) {
   // Hover changes opacity. Only the ordinary row contributes height, so
   // the summary can cover its text without moving the next workspace.
   const row = HStack({ spacing: 0, alignment: "top" }, [rail, details]).fixedSize("vertical");
-  return (layout.assignment ? ZStack({}, [
+  if (layout.due) row.opacity(() => (sel() ? 1 : M.dueOpacity));
+  // The renderer ignores .help, so a due row's date is a label shown on hover,
+  // left of the close button.
+  return (layout.due ? ZStack({ alignment: "trailing" }, [
+    row,
+    HStack({ spacing: 0 }, [
+      Text("Last active " + dayAndClock(layout.due)).font(M.detailFontSize).color(C.usageText)
+        .lineLimit(1).fixedSize("horizontal")
+        .paddingHorizontal(M.dueTipPaddingHorizontal).paddingVertical(M.dueTipPaddingVertical)
+        .background(C.dueTip).cornerRadius(M.dueTipCornerRadius),
+      Gap(M.rowPaddingTrailing + M.closeSide + 2),
+    ]).showOnHover(),
+  ]) : layout.assignment ? ZStack({}, [
     row,
     VStack({ spacing: 0 }, [
       HStack({ spacing: 0 }, [
@@ -1843,8 +1924,15 @@ function orchestratorRow() {
           .frame({ width: M.closeSide, height: M.closeSide }),
         Gap(M.noteIconGap),
       ])),
-      If(() => working() && !titleBell(w()), () => Group([spinner(), Gap(M.noteIconGap)])),
-      If(unread, () => unreadBadge(w)),
+      // The rows' own working glyph: the host draws a ProgressView at its full
+      // 32 pt whatever its frame, which does not fit the title line.
+      If(() => working() && !titleBell(w()), () => Group([
+        Image("progress.indicator").font(M.compactGlyphFontSize)
+          .color(() => (sel() ? C.selected80 : C.secondary))
+          .rotation(() => spinnerAngle())
+          .frame({ width: M.spinnerSide, height: M.spinnerSide }),
+      ])),
+      If(unread, () => Group([Gap(M.noteIconGap), unreadBadge(w)])),
     ]).frame({ maxWidth: "infinity", height: M.orchestratorTitleLineHeight });
 
     const notes = ForEach({ items: () => noteLines(w()), key: (n) => n.key }, (n) =>
@@ -1893,11 +1981,44 @@ function orchestratorRow() {
   });
 }
 
+// Personal: All and Active, as a segmented control at the top of the list. The
+// host wraps the whole sidebar in one scroll view and offers no sticky views, so
+// it scrolls with the rows.
+function filterBar() {
+  const tab = (key, label) => {
+    const on = () => filter() === key;
+    return HStack({ spacing: 0 }, [
+      Spacer({ minLength: 0 }),
+      Text(label).font(M.filterFontSize).weight("semibold")
+        .color(() => (on() ? C.primary : C.secondary)).lineLimit(1).fixedSize("horizontal"),
+      Spacer({ minLength: 0 }),
+    ])
+      // The host draws a background before it applies a frame's height, so the
+      // tab gets its height from padding.
+      .paddingVertical(M.filterTabPaddingVertical)
+      .frame({ maxWidth: "infinity" })
+      .background(() => (on() ? C.filterTab : C.noWash))
+      .cornerRadius(M.filterTabCornerRadius)
+      .onTap(() => chooseFilter(key));
+  };
+  return VStack({ spacing: 0 }, [
+    HStack({ spacing: 0 }, [tab("all", "All"), tab("active", "Active")])
+      .padding(M.filterPadding)
+      .background(C.filterTrack)
+      .cornerRadius(M.filterCornerRadius)
+      .frame({ maxWidth: "infinity" }),
+  ])
+    .paddingTop(M.filterMarginTop)
+    .paddingBottom(M.filterMarginBottom)
+    .frame({ maxWidth: "infinity" });
+}
+
 // --- root -------------------------------------------------------------------------------
 sidebar(() =>
   VStack({ spacing: 0 }, [
     widgetBand(),
     orchestratorRow(),
+    filterBar(),
     closeConfirmBar(),
     Reorderable(
       { items: renderEntries, key: (e) => e.key, spacing: M.rowSpacing, onMove: moveEntry },
