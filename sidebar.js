@@ -1020,7 +1020,35 @@ function detailLine(text, style) {
       .frame({ maxWidth: "infinity" }));
 }
 
+// Reorderable mounts a row once per key. Include only presence flags for
+// optional views in the key, so text, colors and counts still update in place.
+function rowLayout(w) {
+  const notes = notesOf(w);
+  return {
+    pin: !!w?.pinned,
+    agent: !!agentGlyph(w),
+    bell: SETTINGS.compactAgentStatus && titleBell(w),
+    badge: (w?.unread ?? 0) > 0 || decisionsOf(w) > 0,
+    assignment: notes.orchestrated === "1" && !!notes.assignment,
+  };
+}
+
+function renderEntries() {
+  return flatEntries().map((e) => {
+    if (e.kind !== "ws" || e.editField) return { ...e, key: e.id };
+    const layout = rowLayout(workspaceById(e.wsId));
+    const key = e.id + ":" + Object.values(layout).map(Number).join("");
+    return { ...e, key, layout };
+  });
+}
+
+function moveEntry(key, index, extra) {
+  const entry = renderEntries().find((e) => e.key === key);
+  if (entry) handleMove(entry.id, index, extra);
+}
+
 function workspaceRow(w, entry) {
+  const layout = entry().layout;
   const sel = () => isSelected(w());
   const multiSel = () => isMultiSelected(w());
   const compact = SETTINGS.compactAgentStatus;
@@ -1032,8 +1060,6 @@ function workspaceRow(w, entry) {
   // Keep the same SwiftUI background on hover. A null fill makes the
   // host switch between clipping and drawing a background mid-scroll.
   const rowFill = () => sel() ? C.accent : (multiSel() ? C.multiSelect : (wash() ?? C.noWash));
-  // Personal: open decisions show the badge too, in place of the unread count.
-  const unread = () => (w()?.unread ?? 0) > 0 || decisionsOf(w()) > 0;
   // Skip layout nodes for slots that the static settings disable.
   const spinnerSlot = compact ? null : SETTINGS.loadingSpinnerPosition;
   const badgeSlot = SETTINGS.notificationBadgePosition;
@@ -1041,7 +1067,10 @@ function workspaceRow(w, entry) {
   // A spinner on the same side takes the slot from the badge. Personal: the
   // badge also shows in compact mode, where the built-in hides it, so an
   // unread count stays visible at the trailing edge.
-  const showBadge = () => unread() && (spinnerSlot !== badgeSlot || !running());
+  const badge = (side, build) => {
+    if (!layout.badge || badgeSlot !== side) return null;
+    return spinnerSlot === side ? If(() => !running(), build) : build();
+  };
   const fg = (selColor, color) => () => (sel() ? selColor : color);
   const sec = (selColor) => fg(selColor, C.secondary);
   // Where the title text starts, so the note lines under it start there too:
@@ -1054,15 +1083,26 @@ function workspaceRow(w, entry) {
     + (agentGlyph(w()) ? M.accessorySide + M.agentGlyphTitleSpacing : 0)
     + M.textFieldInset;
 
+  // A lone close button can occupy the trailing slot without a stack.
+  const close = Image("xmark").font(M.closeFontSize).weight("medium").color(sec(C.selected70))
+    .frame({ width: M.closeSide, height: M.closeSide })
+    .showOnHover()
+    .onTap(() => endAndClose(w().id));
+  const count = badge("trailing", () => unreadBadge(w).hideOnHover());
+  const activity = spinnerSlot === "trailing" && If(running, () => spinner().hideOnHover());
+  const trailing = count || activity
+    ? ZStack({}, [count, activity, close].filter(Boolean)).frame({ width: M.closeSide, height: M.closeSide })
+    : close;
+
   const titleLine = HStack({ spacing: 0 }, [
     // Leading slot: unread badge or agent spinner, then the gap to the title.
-    badgeSlot === "leading" && If(showBadge, () => Group([unreadBadge(w), Gap(M.titleRowSpacing)])),
+    badge("leading", () => Group([unreadBadge(w), Gap(M.titleRowSpacing)])),
     spinnerSlot === "leading" && If(running, () => Group([spinner(), Gap(M.titleRowSpacingSpinner)])),
     // Pinned workspace marker.
-    If(() => !!w()?.pinned, () =>
+    layout.pin &&
       Image("pin.fill").font(M.accessoryFontSize).color(sec(C.selected80))
         .paddingTrailing(M.titleRowSpacing)
-        .frame({ width: M.accessorySide + M.titleRowSpacing, height: M.accessorySide })),
+        .frame({ width: M.accessorySide + M.titleRowSpacing, height: M.accessorySide }),
     // Reserve the compact slot even when its glyph is invisible so titles align.
     // Personal: a spinner while an agent works, a faint hollow dot for unseen
     // output (the built-in draws a pulsing dot and a blue dot).
@@ -1075,12 +1115,12 @@ function workspaceRow(w, entry) {
         .paddingTrailing(M.compactGlyphTitleSpacing)
         .frame({ width: M.compactGlyphFontSize + M.compactGlyphTitleSpacing, height: M.compactGlyphFontSize }),
     // Personal: the agent glyph (Codex or Claude), in its brand color.
-    If(() => !!agentGlyph(w()), () =>
+    layout.agent &&
       Image(() => agentGlyph(w()) ?? "circle")
         .font(M.accessoryFontSize).weight("semibold")
         .color(() => (sel() ? C.selected80 : agentColor(w()) ?? C.secondary))
         .paddingTrailing(M.agentGlyphTitleSpacing)
-        .frame({ width: M.accessorySide + M.agentGlyphTitleSpacing, height: M.accessorySide })),
+        .frame({ width: M.accessorySide + M.agentGlyphTitleSpacing, height: M.accessorySide }),
     // The title keeps its natural width so the bell sits right after it; the
     // spacer takes the rest of the line.
     Text(() => displayTitle(w()))
@@ -1089,23 +1129,14 @@ function workspaceRow(w, entry) {
       .lineLimit(1).truncation("tail")
       .paddingLeading(M.textFieldInset)
       .frame({ height: M.titleLineHeight }),
-    compact && If(() => titleBell(w()), () =>
+    layout.bell &&
       Image(() => glyphSymbol("needsInput") ?? "bell.fill")
         .font(M.bellFontSize)
         .color(() => (sel() ? C.selected95 : C.needsInput))
         .frame({ width: M.compactGlyphFontSize, height: M.compactGlyphFontSize })
-        .marginLeading(M.bellTitleGap).layoutPriority(2)),
+        .marginLeading(M.bellTitleGap).layoutPriority(2),
     Spacer({ minLength: 0 }),
-    // Trailing slot (always reserved, as the built-in reserves it for the
-    // close button): badge or spinner at rest, close button on hover.
-    ZStack({}, [
-      badgeSlot === "trailing" && If(showBadge, () => unreadBadge(w).hideOnHover()),
-      spinnerSlot === "trailing" && If(running, () => spinner().hideOnHover()),
-      Image("xmark").font(M.closeFontSize).weight("medium").color(sec(C.selected70))
-        .frame({ width: M.closeSide, height: M.closeSide })
-        .showOnHover()
-        .onTap(() => endAndClose(w().id)),
-    ].filter(Boolean)).frame({ width: M.closeSide, height: M.closeSide }).marginLeading(M.titleRowSpacing),
+    trailing.marginLeading(M.titleRowSpacing),
   ].filter(Boolean))
     // The built-in centers its badges, spinner, pin and close button on the
     // first line (SidebarWorkspaceRowCellView places each at firstLineCenter)
@@ -1199,37 +1230,35 @@ function workspaceRow(w, entry) {
   // of its top and bottom, in the brightened workspace color. The row HStack
   // is fixed to its ideal height so the rail's infinite max height resolves to
   // the row's height.
-  const rail = HStack({ spacing: 0 }, [
-    RoundedRectangle({ cornerRadius: M.railCornerRadius })
-      .fill(() => railColor(w()?.color) ?? "clear")
-      .frame({ width: M.railWidth, maxHeight: "infinity" }),
-  ])
+  const rail = RoundedRectangle({ cornerRadius: M.railCornerRadius })
+    .fill(() => railColor(w()?.color) ?? "clear")
+    .frame({ width: M.railWidth, maxHeight: "infinity" })
     .paddingVertical(M.railVerticalInset)
-    .paddingLeading(M.railInset);
+    .marginLeading(M.railInset);
 
   // Hover changes opacity. Only the ordinary row contributes height, so
   // the summary can cover its text without moving the next workspace.
-  return ZStack({}, [
-    HStack({ spacing: 0, alignment: "top" }, [rail, details]).fixedSize("vertical"),
-    If(() => !!assignment(), () =>
-      VStack({ spacing: 0 }, [
-        HStack({ spacing: 0 }, [
-          // Give even a one-word tip enough opaque space to cover the notes.
-          Rectangle().fill("clear").frame({
-            width: 1,
-            height: () => M.titleLineHeight + 8 + noteLines(w()).length * 15,
-          }),
-          Text(assignment).font(10.5).color("#F0F6F5")
-            .lineLimit(() => noteLines(w()).length ? 3 : 2),
-          Spacer({ minLength: 0 }),
-        ]).paddingHorizontal(5).paddingVertical(2)
-          .frame({ maxWidth: "infinity" })
-          .background("#213637").cornerRadius(5).fixedSize("vertical"),
-      ]).frame({ height: 0 })
-        .paddingLeading(M.railInset + M.railWidth + 3)
-        .paddingTrailing(M.rowPaddingTrailing + M.closeSide + 2)
-        .showOnHover()),
-  ])
+  const row = HStack({ spacing: 0, alignment: "top" }, [rail, details]).fixedSize("vertical");
+  return (layout.assignment ? ZStack({}, [
+    row,
+    VStack({ spacing: 0 }, [
+      HStack({ spacing: 0 }, [
+        // Give even a one-word tip enough opaque space to cover the notes.
+        Rectangle().fill("clear").frame({
+          width: 1,
+          height: () => M.titleLineHeight + 8 + noteLines(w()).length * 15,
+        }),
+        Text(assignment).font(10.5).color("#F0F6F5")
+          .lineLimit(() => noteLines(w()).length ? 3 : 2),
+        Spacer({ minLength: 0 }),
+      ]).paddingHorizontal(5).paddingVertical(2)
+        .frame({ maxWidth: "infinity" })
+        .background("#213637").cornerRadius(5).fixedSize("vertical"),
+    ]).frame({ height: 0 })
+      .paddingLeading(M.railInset + M.railWidth + 3)
+      .paddingTrailing(M.rowPaddingTrailing + M.closeSide + 2)
+      .showOnHover(),
+  ]) : row)
     .cornerRadius(M.rowCornerRadius)
     .background(rowFill)
     .hoverBackground(rowFill)
@@ -1871,7 +1900,7 @@ sidebar(() =>
     orchestratorRow(),
     closeConfirmBar(),
     Reorderable(
-      { items: flatEntries, key: (e) => e.id, spacing: M.rowSpacing, onMove: handleMove },
+      { items: renderEntries, key: (e) => e.key, spacing: M.rowSpacing, onMove: moveEntry },
       (e) => {
         const entry = e(); // kind, ids and edit field are fixed per key
         if (entry.kind === "header") {

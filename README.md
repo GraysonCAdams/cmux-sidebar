@@ -22,6 +22,8 @@ Agent status, the spinner, the bell and the wash come from `agents[]` in cmux's 
 
 The usage tiles and workspace rows share one scroll view. Each bar splits into ten equal sections and subdivides only a partial section. That keeps 1% precision with at most 19 fill rectangles per bar. Rows omit disabled slots, include gaps in glyph frames and keep a transparent background at rest so hover preserves the same SwiftUI layout.
 
+Workspace rows only create the controls they display. The list key tracks the presence of a pin, agent glyph, bell, badge and assignment preview. A change in any of those flags rebuilds the affected row. Counts, titles and preview text update in place. Drag events resolve the list key back to the workspace ID before calling cmux.
+
 To check a change, compare the same scroll in both directions with the same expanded groups and sidebar width. Count visible updates and gaps over 33 ms. Check title and note alignment, the close button on hover, unread badges and bar endpoints at the same width.
 
 ### Install
