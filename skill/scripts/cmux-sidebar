@@ -1,13 +1,30 @@
 #!/usr/bin/env python3
-"""cmux-sidebar: installs the sidebar and keeps cmux workspaces grouped and labelled.
+"""cmux-sidebar: installs the sidebar, keeps cmux workspaces grouped and labelled, and lets the
+Claude chats of a group work under a coordinator.
 
-  cmux-sidebar install [--hooks] [--skill-only] [--name NAME]
+  cmux-sidebar install [--hooks] [--orchestrate] [--skill-only] [--name NAME]
   cmux-sidebar update                      git pull, then install again
+  cmux-sidebar uninstall [--name NAME]     take back what install added
   cmux-sidebar doctor                      say what is and is not set up
   cmux-sidebar group [WORKSPACE] [--title T] [--dir D] [--dry-run] [--force]
   cmux-sidebar note WORKSPACE KEY TEXT [KEY TEXT ...]
   cmux-sidebar check [BASE]                look for private words in unpublished changes
-  cmux-sidebar hook                        run by Claude Code's hooks, event on stdin
+
+Chats and coordinators (after install --orchestrate). NAME is a chat's title or the start of its id:
+  cmux-sidebar who                         this chat's group, coordinator and board
+  cmux-sidebar tell [--to NAME] TEXT|-     message your coordinator, or one chat
+  cmux-sidebar members [GROUP]             a group's open chats and what each is doing
+  cmux-sidebar log [GROUP] [-n N]          what the group's chats told each other
+  cmux-sidebar ensure [GROUP]              start a missing coordinator
+  cmux-sidebar stale [GROUP]               finished-looking chats: idle 2 h, waiting on nobody
+  cmux-sidebar close NAME                  close a finished chat; it can be reopened
+  cmux-sidebar reopen NAME                 resume a closed chat in its group
+
+Run by other programs, not by hand:
+  hook                                     Claude Code's hooks, event on stdin
+  build                                    launchd: writes the chats' state into the installed sidebar
+  chat, dismiss, filter, row-close         the sidebar's +, row click, tabs and row x
+  pre-push                                 git, before a push from this clone
 
 Group rules are this machine's own and stay out of the repo: ~/.config/cmux-sidebar/groups.json
 (see skill/groups.example.json). Without that file a workspace is grouped by its git repo.
@@ -16,9 +33,12 @@ Standard library only; runs on the Python 3.9 that macOS ships with its develope
 import argparse
 import fcntl
 import fnmatch
+import glob
 import json
 import os
+import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -35,6 +55,18 @@ SETTINGS = HOME / ".claude/settings.json"
 LINK = HOME / ".local/bin/cmux-sidebar"
 HOOK = '"$HOME/.local/bin/cmux-sidebar" hook'
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+STATE = HOME / ".local/state/cmux-sidebar"
+CHATS = STATE / "chats"            # one JSON record per Claude session
+BOARDS = STATE / "groups"          # SLUG.md, the coordinator's board, and SLUG.log
+SENT = STATE / "sent.json"         # messages not yet known to be delivered
+INSTALLED = STATE / "sidebar"      # name of the sidebar `build` writes; there after install --orchestrate
+LABEL = "com.cmux-sidebar.build"
+AGENT = HOME / "Library/LaunchAgents" / (LABEL + ".plist")
+MARKER = re.compile(r"^const WIDGET_STATE = .*; // @widget-state$", re.M)
+STALE = 2 * 3600    # idle this long, a chat looks finished
+RECENT = 10 * 60    # the sidebar's Active tab keeps a chat this long
+HELD = 5 * 60       # a message still queued after this is reported to its sender
+CLOSED_MAX = 20     # closed chats per group in the new-chat picker
 COLORS = ("Blue", "Orange", "Green", "Red", "Purple", "Teal", "Amber", "Rose", "Indigo", "Olive")
 NOTES = "notes:"
 
@@ -45,16 +77,43 @@ def cmux(*args):
          if os.access(p, os.X_OK)), None)
     if exe is None:
         sys.exit("cmux-sidebar: cmux is not installed")
-    return subprocess.run([exe, *args], capture_output=True, text=True, timeout=15,
-                          env=dict(os.environ, CMUX_QUIET="1"))
+    try:
+        return subprocess.run([exe, *args], capture_output=True, text=True, timeout=15,
+                              env=dict(os.environ, CMUX_QUIET="1"))
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 1, "", "cmux did not answer in 15 s")
+
+
+def cmux_json(*args):
+    """cmux's answer, or None. Outside a cmux terminal (launchd) None is normal: cmux's default
+    socket mode answers only processes started inside it."""
+    r = cmux(*args)
+    try:
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write(path, text):
+    """Replaces a file in one step, so nothing reads half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 @contextmanager
 def locked(name):
     """One writer at a time: hooks of several chats run at once. After 10 s it goes ahead anyway."""
-    state = HOME / ".local/state/cmux-sidebar"
-    state.mkdir(parents=True, exist_ok=True)
-    with open(state / (name + ".lock"), "a") as f:
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / (name + ".lock"), "a") as f:
         until = time.monotonic() + 10
         while time.monotonic() < until:
             try:
@@ -203,15 +262,444 @@ def summary_of(message):
     return ""
 
 
+# ---- chats: one record per Claude session, kept by the hooks
+
+def chats():
+    """Every recorded chat, open and closed, by session id."""
+    found = (read_json(f, {}) for f in CHATS.glob("*.json"))
+    return {c["id"]: c for c in found if "id" in c}
+
+
+def save(chat):
+    write(CHATS / (chat["id"] + ".json"), json.dumps(chat))
+
+
+def forget(chat):
+    (CHATS / (chat["id"] + ".json")).unlink(missing_ok=True)
+
+
+def dead(pid):
+    """True only for a process known to have ended."""
+    try:
+        if pid:
+            os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass
+    return False
+
+
+def end(chat):
+    """Marks a chat closed. One nobody ever wrote to leaves nothing to resume."""
+    if chat["prompt"]:
+        save({**chat, "busy": False, "closed": int(time.time())})
+    else:
+        forget(chat)
+
+
+def by_person(prompt):
+    """False for a turn started by an agent message or a background task. Claude Code hands both
+    over as a prompt; a message from another chat wakes an idle one through cmux's Stop hook."""
+    return not prompt.lstrip().startswith(("<task-notification>", "[cmux agent message"))
+
+
+def remember(event, ws):
+    """Updates the chat's record from a hook event. False when the event is from a session that
+    another chat started inside its own terminal, so the row is not this session's."""
+    sid, kind, now = event.get("session_id") or "", event.get("hook_event_name"), int(time.time())
+    if not re.fullmatch(r"[\w-]+", sid):
+        return False
+    surface, pid = os.environ.get("CMUX_SURFACE_ID"), int(os.environ.get("CLAUDE_PID") or 0)
+    with locked("chats"):
+        every = chats()
+        chat = every.get(sid)
+        if kind == "SessionEnd":
+            if chat and event.get("reason") == "clear":
+                forget(chat)
+            elif chat:
+                end(chat)
+            return True
+        for other in every.values():
+            if other["id"] != sid and not other["closed"] and other["surface"] == surface:
+                if pid and other["pid"] and pid != other["pid"] and not dead(other["pid"]):
+                    return False
+                end(other)
+        if chat is None:
+            chat = dict(id=sid, title="", named=False, group=None, dir=event.get("cwd"), pid=pid, closed=None,
+                        started=now, prompt=0, stop=0, active=now, turn=None, busy=False, asks=False)
+        if chat["pid"] != pid:  # resumed: whatever the old process was doing has ended
+            chat.update(pid=pid, busy=False, turn=None)
+        # The surface of the latest event is where messages go. A chat can have been open in
+        # another tab before, and cmux can hold messages for that one forever.
+        chat.update(surface=surface, workspace=ws, transcript=event.get("transcript_path"))
+        if kind == "Stop":  # async, so it can arrive after SessionEnd: it never reopens a chat
+            chat.update(busy=False, stop=now)
+            if chat["turn"] == "person":
+                chat["active"] = now
+            if re.search(r"\?[\s*_)\"']*$", event.get("last_assistant_message") or ""):
+                chat["asks"] = True
+        else:
+            chat["closed"] = None
+        if kind == "UserPromptSubmit":
+            chat.update(busy=True, turn="agent")
+            if by_person(event.get("prompt") or ""):
+                chat.update(turn="person", prompt=now, active=now, asks=False)
+        save(chat)
+    return True
+
+
+def refresh():
+    """Copies the rows' titles and groups onto the open chats' records, and closes the records of
+    chats that ended without a SessionEnd. False when cmux does not answer: the records then keep
+    what the last hook saw, and only a dead process closes one."""
+    tree = cmux_json("tree", "--all", "--json", "--id-format", "both")
+    listed = cmux_json("workspace-group", "list", "--json", "--id-format", "both") if tree else None
+    rows = {t["id"]: (w, t) for win in (tree or {}).get("windows", []) for w in win["workspaces"]
+            for p in w["panes"] for t in p["surfaces"]}
+    group = {w: g["name"] for g in (listed or {}).get("groups", []) for w in g["member_workspace_ids"]}
+    with locked("chats"):
+        for chat in chats().values():
+            if chat["closed"]:
+                if not os.path.exists(chat["transcript"] or ""):  # Claude Code deletes old ones
+                    forget(chat)
+                continue
+            if dead(chat["pid"]) or (listed and chat["surface"] not in rows):
+                end(chat)
+            elif listed:
+                row, tab = rows[chat["surface"]]
+                new = dict(chat, workspace=row["id"], group=group.get(row["id"]),
+                           # A row without a name of its own shows the terminal's, which Claude
+                           # Code starts with a status glyph.
+                           title=re.sub(r"^[^\w\s] ", "", row["title"]), named=row["title"] != tab["title"])
+                if new != chat:
+                    save(new)
+    return listed is not None
+
+
+def doing(every):
+    """What each open chat is doing, by id: "busy", "waiting" (on the person) or "idle".
+    Claude Code's own session files know best: a turn stopped with Escape runs no Stop hook."""
+    states = {c["id"]: "busy" if c["busy"] else "idle" for c in every.values() if not c["closed"]}
+    for f in (HOME / ".claude/sessions").glob("*.json"):
+        s = read_json(f, {})
+        if s.get("sessionId") in states and s.get("status") and not dead(s.get("pid")):
+            states[s["sessionId"]] = s["status"] if s["status"] in ("idle", "waiting") else "busy"
+    known = cmux_json("sessions", "list", "--agent", "claude", "--all", "--json", "--limit", "1000") or {}
+    for s in known.get("sessions", []):
+        if s.get("session_id") in states and s.get("agent_lifecycle") == "needsInput":
+            states[s["session_id"]] = "waiting"
+    # A reply that ends in a question waits too, until the person writes again.
+    return {i: "waiting" if s == "idle" and every[i]["asks"] else s for i, s in states.items()}
+
+
+def slug(group):
+    return group.strip().lower().replace(" ", "-")
+
+
+def label(chat):
+    return chat["title"] or chat["id"][:8]
+
+
+def here(every):
+    """The chat this command runs in, or None in a plain terminal."""
+    surface = os.environ.get("CMUX_SURFACE_ID")
+    return next((c for c in every.values() if surface and c["surface"] == surface and not c["closed"]), None)
+
+
+def find(name, every, closed=False, group=None):
+    """The one chat called NAME. The caller's group wins when several groups have one."""
+    hits = [c for c in every.values() if bool(c["closed"]) == closed
+            and (c["title"].lower() == name.lower() or (len(name) >= 6 and c["id"].startswith(name)))]
+    hits = [c for c in hits if group and c["group"] == group] or hits
+    if closed:
+        hits = sorted(hits, key=lambda c: -c["active"])[:1]
+    if len(hits) != 1:
+        sys.exit("cmux-sidebar: %s" % ("several chats are called %s; use an id: %s" % (name, ", ".join(c["id"][:8] for c in hits))
+                                       if hits else "no %s chat is called %s" % ("closed" if closed else "open", name)))
+    return hits[0]
+
+
+# ---- coordinators
+
+def coordinated():
+    """The groups that have a coordinator, which groups.json opts in one by one."""
+    return [g["name"] for g in load_rules().get("groups", []) if g.get("coordinator")]
+
+
+def coordinator(every, group):
+    """The open chat titled with the group's slug, in a group that has coordinators. The oldest,
+    when a second chat shares its row."""
+    hits = [c for c in every.values() if not c["closed"] and c["group"] == group and slug(c["title"]) == slug(group)]
+    return min(hits, key=lambda c: c["started"]) if hits and group in coordinated() else None
+
+
+def chosen_group(name, every):
+    """The group a command is about: the one named, else this chat's."""
+    if name is None:
+        name = (here(every) or {}).get("group")
+        if name is None:
+            sys.exit("cmux-sidebar: not in a chat with a group, so name one")
+    known = {c["group"] for c in every.values() if c["group"]} | {g["name"] for g in load_rules().get("groups", [])}
+    found = next((g for g in sorted(known) if slug(g) == slug(name)), None)
+    return found or sys.exit("cmux-sidebar: no group called %s" % name)
+
+
+def note_down(group, text):
+    BOARDS.mkdir(parents=True, exist_ok=True)
+    with open(BOARDS / (slug(group or "ungrouped") + ".log"), "a") as f:
+        f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M"), " ".join(text.split())))
+
+
+def inbox(surface, *more):
+    """cmux's messages for one surface, or None when it does not answer."""
+    return (cmux_json("agent", "inbox", "--surface", surface, "--limit", "300", "--json", *more) or {}).get("messages")
+
+
+def tell(text, to):
+    refresh()
+    every = chats()
+    me = here(every)
+    sender = label(me) if me else "a terminal"
+    if to:
+        chat = find(to, every, group=(me or {}).get("group"))
+    else:
+        group = chosen_group(None, every)
+        if group not in coordinated():
+            sys.exit('cmux-sidebar: %s has no coordinator (groups.json: "coordinator": true)' % group)
+        chat = coordinator(every, group)
+        if chat is None:
+            note_down(group, "%s -> %s: %s" % (sender, slug(group), text))
+            print("%s: %s. Your message is in the group's log, which it reads first." % (slug(group), start_coordinator(group)))
+            return
+    if me and chat["id"] == me["id"]:
+        sys.exit("cmux-sidebar: that is this chat; name another one with --to")
+    r = cmux("agent", "message", chat["surface"], "--from", sender, "--json", "--", text)
+    if r.returncode != 0:
+        sys.exit("cmux-sidebar: not sent: " + r.stderr.strip())
+    message = json.loads(r.stdout)
+    note_down(chat["group"], "%s -> %s: %s" % (sender, label(chat), text))
+    with locked("sent"):
+        write(SENT, json.dumps(read_json(SENT, []) + [dict(
+            id=message["id"], at=int(time.time()), to=chat["id"], name=label(chat), group=chat["group"],
+            surface=chat["surface"], sender=me and me["id"])]))
+    for _ in range(4):
+        state = next((m for m in inbox(chat["surface"]) or [] if m["id"] == message["id"]), message)
+        if state["state"] != "queued":
+            break
+        time.sleep(float(os.environ.get("CMUX_SIDEBAR_WAIT", "1")))
+    if state["state"] == "failed":
+        sys.exit("cmux-sidebar: not delivered: %s" % (state.get("failure_reason") or "cmux refused it"))
+    if state["state"] != "queued":
+        print("%s: delivered" % label(chat))
+    elif doing(every)[chat["id"]] == "waiting":
+        print("%s: queued, NOT delivered. It is waiting on an answer from the person, and cmux holds the message until then." % label(chat))
+    else:
+        print("%s: queued, not delivered yet. You are told if that is still so after %d minutes." % (label(chat), HELD // 60))
+
+
+def report_held():
+    """Tells the sender, once, about each message cmux has not delivered in HELD seconds."""
+    old = [m for m in read_json(SENT, []) if time.time() - m["at"] >= HELD]
+    if not old:
+        return
+    with locked("sent"):
+        every = chats()
+        states, left = doing(every), []
+        for m in read_json(SENT, []):
+            got = inbox(m["surface"]) if time.time() - m["at"] >= HELD else None
+            if got is None:
+                left.append(m)
+            elif any(g["id"] == m["id"] and g["state"] == "queued" for g in got):
+                why = {"waiting": "it is waiting on an answer from the person", None: "that chat has closed",
+                       }.get(states.get(m["to"]), "it has not taken it")
+                text = "Your message to %s from %s is still not delivered: %s. Do not send it again; tell the person if it matters." % (
+                    m["name"], time.strftime("%H:%M", time.localtime(m["at"])), why)
+                note_down(m["group"], "cmux-sidebar: undelivered to %s: %s" % (m["name"], why))
+                if m["sender"] in states:
+                    cmux("agent", "message", every[m["sender"]]["surface"], "--from", "cmux-sidebar", "--", text)
+                else:
+                    cmux("notify", "--title", "cmux-sidebar", "--body", text)
+        write(SENT, json.dumps(left))
+
+
+def open_row(group, title, *command):
+    """A new row at the end of GROUP running this tool with COMMAND, in the background."""
+    ref = next((g["id"] for g in groups() if g["name"] == group), None)
+    if ref is None:
+        sys.exit("cmux-sidebar: cmux has no group called %s" % group)
+    r = cmux("rpc", "workspace.create", json.dumps({
+        "title": title, "group_id": ref, "group_placement": "end", "focus": False,
+        "initial_command": " ".join(map(shlex.quote, [str(LINK), *command]))}))
+    if r.returncode != 0:
+        sys.exit("cmux-sidebar: could not open a row: " + r.stderr.strip())
+
+
+def start_coordinator(group):
+    mark = BOARDS / (slug(group) + ".starting")
+    with locked("coordinator"):  # two chats can miss the same coordinator at once
+        if mark.exists() and time.time() - mark.stat().st_mtime < 120:
+            return "already starting"
+        open_row(group, slug(group), "chat", "--coordinator", group)
+        BOARDS.mkdir(parents=True, exist_ok=True)
+        mark.touch()
+    return "started"
+
+
+def stale(every, states):
+    """Open chats nobody has written to for STALE seconds, that are neither at work nor waiting on
+    the person, and do not coordinate their group. Messages from other chats do not count."""
+    return [c for c in every.values() if states.get(c["id"]) == "idle" and time.time() - c["active"] >= STALE
+            and coordinator(every, c["group"]) is not c]
+
+
+def close(name):
+    refresh()
+    every = chats()
+    chat = find(name, every, group=(here(every) or {}).get("group"))
+    state, queued = doing(every)[chat["id"]], inbox(chat["surface"], "--state", "queued")
+    why = ("it coordinates %s" % chat["group"] if coordinator(every, chat["group"]) is chat else
+           "it is at work" if state == "busy" else
+           "it is waiting on an answer from the person" if state == "waiting" else
+           "cmux does not say whether it has messages" if queued is None else
+           "it has %d undelivered message(s)" % len(queued) if queued else None)
+    if why:
+        sys.exit("cmux-sidebar: %s not closed: %s" % (label(chat), why))
+    tree = cmux_json("tree", "--all", "--json", "--id-format", "both") or {}
+    tabs = sum(len(p["surfaces"]) for win in tree.get("windows", []) for w in win["workspaces"]
+               if w["id"] == chat["workspace"] for p in w["panes"])
+    r = (cmux("workspace", "close", chat["workspace"], "--force") if tabs == 1 else
+         cmux("close-surface", "--workspace", chat["workspace"], "--surface", chat["surface"], "--force"))
+    if r.returncode != 0:
+        sys.exit("cmux-sidebar: %s not closed: %s" % (label(chat), r.stderr.strip()))
+    with locked("chats"):
+        end(chat)
+    note_down(chat["group"], "%s closed" % label(chat))
+    print("%s: closed. `cmux-sidebar reopen %s` brings it back." % (label(chat), chat["id"][:8]))
+
+
+def resumable(chat):
+    return bool(chat["closed"] and os.path.exists(chat["transcript"] or "") and os.path.isdir(chat["dir"] or ""))
+
+
+def reopen(name):
+    chat = find(name, chats(), closed=True)
+    if not resumable(chat) or not chat["group"]:
+        sys.exit("cmux-sidebar: %s cannot be resumed here: its transcript, folder or group is gone" % label(chat))
+    open_row(chat["group"], label(chat), "chat", "--resume", chat["id"], chat["group"])
+    print("%s: reopened in %s" % (label(chat), chat["group"]))
+
+
+BRIEF = """You are the coordinator of the group {group} in cmux: the chat its other chats report to. \
+Load the cmux-sidebar skill and follow its Orchestration section.
+1. Run `cmux-sidebar log` for messages sent before you started, and `cmux-sidebar members`.
+2. Write the group's board at {board}: for each chat, what it is doing, in which folder and on which branch.
+Then stop. Messages from the chats wake you."""
+
+
+def chat_command(group, resume, coordinating):
+    """Becomes the Claude chat of a row that was just made for it: a new chat of the group, its
+    coordinator, or a closed one resumed."""
+    every, args = chats(), []
+    if resume:
+        chat = every.get(resume)
+        if chat is None or not resumable(chat):
+            input("This chat is already open, or its transcript or folder is gone. Press Return to close. ")
+            return
+        folder, args = chat["dir"], ["--resume", resume]
+        with locked("chats"):
+            save({**chat, "active": int(time.time())})  # somebody wants it: not stale the moment it opens
+        if chat["named"]:
+            cmux("workspace-action", "--workspace", os.environ["CMUX_WORKSPACE_ID"], "--action", "rename", "--title", chat["title"])
+    else:
+        rule = next((g for g in load_rules().get("groups", []) if g["name"] == group), {})
+        folders = [d for p in rule.get("paths", []) for d in sorted(glob.glob(os.path.expanduser(p)))]
+        folders += [c["dir"] for c in sorted(every.values(), key=lambda c: -c["active"]) if c["group"] == group]
+        folder = next((d for d in folders if d and os.path.isdir(d)), str(HOME))
+        if coordinating:
+            args = [BRIEF.format(group=group, board=BOARDS / (slug(group) + ".md"))]
+    os.chdir(folder)
+    # cmux's own `claude` adds the hooks that carry status and messages. It looks for the real one
+    # on PATH, which only an interactive shell has set up in full.
+    claude = os.environ.get("CMUX_SIDEBAR_CLAUDE") or os.environ.get("CMUX_CLAUDE_WRAPPER_SHIM") or "claude"
+    shell = os.environ.get("SHELL", "/bin/zsh")
+    if os.path.basename(shell) in ("zsh", "bash"):
+        os.execvp(shell, [shell, "-ilc", 'exec "$0" "$@"', claude, *args])
+    os.execvp(claude, [claude, *args])
+
+
+# ---- what the sidebar draws
+
+def widget_state(every, states):
+    """The sidebar's WIDGET_STATE. It has no clock or commands of its own, so this holds what cmux's
+    data lacks: which rows coordinate, are recent or stale, the closed chats, and what to run."""
+    now, rows, closed = time.time(), {}, {}
+    for c in every.values():
+        if not c["closed"]:
+            rows.setdefault(c["workspace"], []).append(c)
+    old = {c["id"] for c in stale(every, states)}
+    for c in sorted(every.values(), key=lambda c: -c["active"]):
+        if c["group"] and resumable(c) and len(closed.setdefault(c["group"], [])) < CLOSED_MAX:
+            closed[c["group"]].append({"n": label(c), "r": c["id"], "at": c["active"] // 60 * 60})
+    leads = [coordinator(every, g) for g in coordinated()]
+    run = lambda command: shlex.quote(str(LINK)) + " " + command
+    return {
+        "groupChat": run("chat"), "dismiss": run("dismiss"), "close": run("row-close"), "filterCmd": run("filter"),
+        "filter": read_json(STATE / "filter", "all"),
+        "coordinators": [c["workspace"] for c in leads if c],
+        "recent": sorted(w for w, cs in rows.items() if any(states[c["id"]] == "busy" or now - c["active"] < RECENT for c in cs)),
+        "due": {w: max(c["active"] for c in cs) // 60 * 60 for w, cs in sorted(rows.items()) if all(c["id"] in old for c in cs)},
+        "tabs": {w: len(cs) for w, cs in sorted(rows.items()) if len(cs) > 1},
+        "closed": closed}
+
+
+def build():
+    """Writes the installed sidebar with the current state in its @widget-state line. cmux reloads
+    the file when it changes, so it is written only then."""
+    if not INSTALLED.exists():
+        sys.exit("cmux-sidebar: nothing to build; run cmux-sidebar install --orchestrate")
+    answered = refresh()
+    write(STATE / "last-build", "cmux answers" if answered else "cmux does not answer")
+    if answered:
+        report_held()
+    every = chats()
+    state = json.dumps(widget_state(every, doing(every)), separators=(",", ":"))
+    text, n = MARKER.subn(lambda _: "const WIDGET_STATE = %s; // @widget-state" % state, (REPO / "sidebar.js").read_text())
+    if n != 1:
+        sys.exit("cmux-sidebar: sidebar.js has no @widget-state line")
+    target = sidebar_file(INSTALLED.read_text())
+    if not target.exists() or target.read_text() != text:
+        write(target, text)
+        print("%s wrote %s" % (time.strftime("%F %T"), target))
+
+
+# ---- hooks
+
+def role(every, chat):
+    """What a chat in a coordinated group is told when it starts, or None. Claude rightly ignores
+    another agent's messages unless it knows where they come from."""
+    group = chat and chat["group"]
+    if group not in coordinated():
+        return None
+    if slug(chat["title"]) == slug(group):
+        return "You coordinate the cmux group %s: its other chats report to you. Your board is %s. Before you act on a message, read Orchestration in the cmux-sidebar skill." % (group, BOARDS / (slug(group) + ".md"))
+    return ("This chat is in the cmux group %s, which has a coordinator, the chat `%s`. Read Orchestration in the cmux-sidebar skill, "
+            "and tell the coordinator when you start, finish or get blocked on a task: cmux-sidebar tell \"...\"" % (group, slug(group)))
+
+
 def hook():
-    """SessionStart groups the chat's workspace; every prompt and reply stamps its notes.
+    """SessionStart groups the chat's workspace; every prompt and reply stamps its notes. After
+    install --orchestrate each event also updates the chat's record.
     Always exits 0: the sidebar must never block a chat."""
     try:
         event = json.load(sys.stdin)
         ws = os.environ.get("CMUX_WORKSPACE_ID")
-        if not ws:
+        # `claude -p` and the SDK run inside other chats' terminals, whose rows are not theirs.
+        if not ws or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") != "cli":
             return
-        kind = event.get("hook_event_name")
+        kind, recording = event.get("hook_event_name"), INSTALLED.exists()
+        if (recording and not remember(event, ws)) or kind == "SessionEnd":
+            return
         if kind == "SessionStart":
             group_workspace(ws, directory=event.get("cwd"))
         notes = {"agent": "claude", "last": time.strftime("%I:%M %p").lstrip("0")}
@@ -220,6 +708,12 @@ def hook():
             if text:
                 notes["summary"] = text
         set_notes(ws, notes)
+        if recording and refresh():
+            every = chats()
+            text = role(every, every.get(event["session_id"])) if kind == "SessionStart" else None
+            if text:
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}))
+            report_held()
     except (Exception, SystemExit) as e:
         print("cmux-sidebar hook: %s" % e, file=sys.stderr)
 
@@ -236,48 +730,150 @@ def link(path, target):
     print("linked   %s" % path)
 
 
-def add_hooks():
-    path = SETTINGS.resolve()
-    settings = json.loads(path.read_text()) if path.exists() else {}
-    hooks, added = settings.setdefault("hooks", {}), []
-    for event in EVENTS:
-        entries = hooks.setdefault(event, [])
-        if not any(h.get("command") == HOOK for e in entries for h in e.get("hooks", [])):
-            entries.append({"hooks": [{"type": "command", "command": HOOK, "timeout": 30, "async": True}]})
-            added.append(event)
-    if not added:
-        print("hooks    already in %s" % path)
-        return
+def our_hook(entry):
+    return entry.get("command") == HOOK
+
+
+def save_settings(path, settings):
     if path.exists():
         backup = path.with_name("%s.bak-%d" % (path.name, time.time()))
         shutil.copy2(path, backup)
         print("backup   %s" % backup)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+    write(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+
+
+def add_hooks(events):
+    path = SETTINGS.resolve()
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    hooks, added = settings.setdefault("hooks", {}), []
+    for event in events:
+        entries = hooks.setdefault(event, [])
+        if not any(our_hook(h) for e in entries for h in e.get("hooks", [])):
+            # Claude Code does not wait for async hooks when it exits, so SessionEnd's is not one.
+            entry = {"type": "command", "command": HOOK, "timeout": 30, "async": True}
+            entries.append({"hooks": [entry if event != "SessionEnd" else {**entry, "timeout": 10, "async": False}]})
+            added.append(event)
+    if not added:
+        print("hooks    already in %s" % path)
+        return
+    save_settings(path, settings)
     print("hooks    %s added to %s" % (", ".join(added), path))
 
 
-def install(name, with_hooks, skill_only):
+def remove_hooks():
+    path = SETTINGS.resolve()
+    settings = read_json(path, {})
+    hooks, removed = settings.get("hooks", {}), []
+    for event, entries in list(hooks.items()):
+        for entry in [e for e in entries if any(our_hook(h) for h in e.get("hooks", []))]:
+            entry["hooks"] = [h for h in entry["hooks"] if not our_hook(h)]
+            if not entry["hooks"]:
+                entries.remove(entry)
+            removed.append(event)
+        if not entries and event in removed:
+            del hooks[event]
+    if removed:
+        if not hooks:
+            del settings["hooks"]
+        save_settings(path, settings)
+        print("removed  hooks for %s from %s" % (", ".join(removed), path))
+
+
+def launchctl(*args):
+    return subprocess.run([os.environ.get("CMUX_SIDEBAR_LAUNCHCTL", "/bin/launchctl"), *args], capture_output=True, text=True)
+
+
+def agent_loaded():
+    return launchctl("print", "gui/%d/%s" % (os.getuid(), LABEL)).returncode == 0
+
+
+def load_agent():
+    """Runs `build` every minute, which is how dimmed rows and the Active tab follow the clock."""
+    plist = plistlib.dumps({"Label": LABEL, "ProgramArguments": [shutil.which("python3") or sys.executable, str(LINK), "build"],
+                            "StartInterval": 60, "RunAtLoad": True, "ProcessType": "Background",
+                            "StandardOutPath": str(STATE / "build.log"), "StandardErrorPath": str(STATE / "build.log")})
+    if AGENT.exists() and AGENT.read_bytes() == plist and agent_loaded():
+        print("agent    already loaded")
+        return
+    launchctl("bootout", "gui/%d/%s" % (os.getuid(), LABEL))
+    write(AGENT, plist.decode())
+    for _ in range(10):  # launchd refuses a label it is still taking down
+        r = launchctl("bootstrap", "gui/%d" % os.getuid(), str(AGENT))
+        if r.returncode == 0:
+            print("agent    %s loaded" % LABEL)
+            return
+        time.sleep(0.5)
+    sys.exit("cmux-sidebar: launchd did not take %s: %s" % (AGENT, r.stderr.strip()))
+
+
+def sidebar_file(name):
+    return HOME / ".config/cmux/sidebars" / (name + ".js")
+
+
+def plain(text):
+    """A sidebar file without the state in it, as it is in the repo."""
+    return MARKER.sub("const WIDGET_STATE = null; // @widget-state", text)
+
+
+def install(name, with_hooks, orchestrate, skill_only):
     link(HOME / ".claude/skills/cmux-sidebar", SKILL)
     link(LINK, Path(__file__).resolve())
+    guard_pushes()
     if skill_only:
         return
-    target = HOME / ".config/cmux/sidebars" / (name + ".js")
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target = sidebar_file(name)
+    ours = INSTALLED.exists() and INSTALLED.read_text() == name
     source = (REPO / "sidebar.js").read_text()
-    if target.exists() and target.read_text() != source:
+    if target.exists() and target.read_text() != source and not ours:
         # A file with its state filled in belongs to a generator, which would overwrite this copy.
-        if "// @widget-state" in target.read_text() and "const WIDGET_STATE = null; // @widget-state" not in target.read_text():
+        if plain(target.read_text()) != target.read_text():
             sys.exit("cmux-sidebar: %s is written by another tool here; pick another --name" % target)
         shutil.copy2(target, target.with_name(target.name + ".bak"))
-    target.write_text(source)
+    if orchestrate or ours:
+        with_hooks = orchestrate = True
+        CHATS.mkdir(parents=True, exist_ok=True)
+        write(INSTALLED, name)
+        build()
+    else:
+        write(target, source)
     r = cmux("sidebar", "validate", name)
     print("sidebar  %s" % (r.stdout.strip().splitlines() or [r.stderr.strip()])[0])
     if r.returncode != 0:
         sys.exit(1)
     if with_hooks:
-        add_hooks()
+        add_hooks(EVENTS + (("SessionEnd",) if orchestrate else ()))
+    if orchestrate:
+        load_agent()
     print("\nShow it with:  cmux sidebar select %s" % name)
+
+
+def uninstall(name):
+    """Takes back what install added. groups.json, local.md, and the groups' boards and logs stay."""
+    if INSTALLED.exists():
+        name = INSTALLED.read_text()
+    if AGENT.exists():
+        launchctl("bootout", "gui/%d/%s" % (os.getuid(), LABEL))
+        AGENT.unlink()
+        print("removed  %s" % AGENT)
+    remove_hooks()
+    target = sidebar_file(name)
+    if target.exists() and "// @widget-state" in target.read_text():
+        if INSTALLED.exists() or plain(target.read_text()) == target.read_text():
+            target.unlink()
+            print("removed  %s  (pick another sidebar from the toggle button's menu)" % target)
+        else:
+            print("left     %s: another tool writes it" % target)
+    INSTALLED.unlink(missing_ok=True)
+    shutil.rmtree(CHATS, ignore_errors=True)
+    hook_file = push_hook()
+    if hook_file.exists() and PUSH_MARK in hook_file.read_text():
+        hook_file.unlink()
+        print("removed  %s" % hook_file)
+    for path, target in ((HOME / ".claude/skills/cmux-sidebar", SKILL), (LINK, Path(__file__).resolve())):
+        if path.is_symlink() and path.resolve() == target:
+            path.unlink()
+            print("removed  %s" % path)
+    print("kept     %s and %s" % (CONFIG, BOARDS))
 
 
 def doctor():
@@ -286,39 +882,168 @@ def doctor():
     say(cmux("workspace-group", "list", "--json").returncode == 0, "cmux answers", "is it running?")
     say((HOME / ".claude/skills/cmux-sidebar").resolve() == SKILL, "skill linked", "cmux-sidebar install")
     source = (REPO / "sidebar.js").read_text()
-    files = [p for p in (HOME / ".config/cmux/sidebars").glob("*.js") if p.read_text() == source]
+    files = [p for p in (HOME / ".config/cmux/sidebars").glob("*.js") if plain(p.read_text()) == source]
     say(bool(files), "sidebar installed and current" + (": " + files[0].stem if files else ""), "cmux-sidebar update, unless another tool builds it here")
     text = SETTINGS.read_text() if SETTINGS.exists() else ""
     say(json.dumps(HOOK)[1:-1] in text, "hooks installed", "cmux-sidebar install --hooks, unless local.md names others")
     say((CONFIG / "groups.json").exists(), "own group rules", "grouping by git repo")
     say((CONFIG / "local.md").exists(), "notes for this machine", "optional: %s" % (CONFIG / "local.md"))
+    say(pushes_checked(), "pushes from this clone are checked for private words", "cmux-sidebar install says why not")
+    say(bool(load_rules().get("private_words")), "private words to look for", 'groups.json: "private_words"; until then only group names, the user name and home paths are')
+    say(bool(local_email()), "commit email chosen for this clone", EMAIL_FIX)
+    if not INSTALLED.exists():
+        say(False, "chats recorded, coordinators", "optional: cmux-sidebar install --orchestrate")
+        return
+    say(agent_loaded(), "launchd agent loaded", "cmux-sidebar install --orchestrate")
+    last = STATE / "last-build"
+    say(last.exists() and time.time() - last.stat().st_mtime < 180, "sidebar built in the last 3 minutes", str(STATE / "build.log"))
+    say(last.exists() and last.read_text() == "cmux answers", "cmux answers launchd",
+        'fine: chats\' hooks fill in. "automation": {"socketControlMode": "automation"} in cmux.json lets any program of yours drive cmux')
+    say(bool(coordinated()), "groups with a coordinator: " + ", ".join(coordinated()), 'groups.json: "coordinator": true')
 
 
-def check(base):
-    """Fails when lines added since BASE, or their commit messages, hold a word that is private here."""
-    def git(*args):
-        return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True).stdout
+# ---- what may be published
+
+PUSH_MARK = "# cmux-sidebar pre-push"
+NOTHING = "cmux-sidebar pre-push: nothing to check"
+EMAIL_FIX = "git -C %s config --local user.email YOU@EXAMPLE.COM" % shlex.quote(str(REPO))
+PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tiff", ".pdf", ".mp4", ".mov", ".webm")
+
+
+def git(*args, stdin=None):
+    # Git points its hooks at a repo through these; REPO is the one that counts.
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX")}
+    return subprocess.run(["git", "-C", str(REPO), "-c", "core.quotePath=false", "-c", "log.showRoot=true", *args], check=True,
+                          input=stdin, capture_output=True, encoding="utf-8", errors="replace", env=env).stdout
+
+
+def local_email():
+    try:
+        return git("config", "--local", "user.email").strip()
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def push_hook():
+    return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "hooks/pre-push"
+
+
+def pushes_checked():
+    """Has git run the pre-push hook with nothing to push, and looks for this tool's answer. A
+    core.hooksPath of the person's own can keep git from ever reaching the clone's hook."""
+    try:
+        r = subprocess.run(["git", "-C", str(REPO), "hook", "run", "pre-push", "--", "origin", "origin"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        return NOTHING in r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def guard_pushes():
+    """A pre-push hook in this clone, so that no push depends on someone remembering `check`."""
+    path = push_hook()
+    text = '#!/bin/sh\n%s: blocks a push that would publish private words\nexec %s pre-push "$@"\n' % (
+        PUSH_MARK, shlex.quote(str(Path(__file__).resolve())))
+    if path.exists() and PUSH_MARK not in path.read_text():
+        print("WARNING  %s is another tool's and was left alone, so pushes are NOT checked. Have it run: %s" % (path, text.splitlines()[-1]))
+        return
+    write(path, text)
+    path.chmod(0o755)
+    if pushes_checked():
+        print("push     checked by %s" % path)
+    else:
+        print("WARNING  git does not run %s, so pushes are NOT checked. core.hooksPath is probably set: have the pre-push hook there run it" % path)
+
+
+def added_lines(patch):
+    """The lines a patch adds. Reads hunk by hunk: an added line can itself start with ++."""
+    out, inside, parents = [], False, 1
+    for l in patch.split("\n"):
+        if l.startswith("diff "):
+            inside = False
+        elif l.startswith("@@"):
+            inside, parents = True, len(l) - len(l.lstrip("@")) - 1
+        elif inside and l.startswith("+" * parents):  # in a merge, only what no parent had
+            out.append(l[parents:])
+    return out
+
+
+def scan(commits, more=(), names=()):
+    """Looks through what COMMITS publish, each on its own, because a word that a later commit
+    removes is still in the history. MORE is other text and NAMES other file names. Returns
+    (what is wrong, the pictures)."""
     rules = load_rules()
     words = {HOME.name, *rules.get("private_words", []), *(g["name"] for g in rules.get("groups", []))}
     words |= {g["name"] for g in groups()}
     words -= set(rules.get("public_words", []))
-    added = [l[1:] for l in git("diff", "--unified=0", base).splitlines() if l.startswith("+") and not l.startswith("+++")]
-    for name in git("ls-files", "--others", "--exclude-standard").splitlines():
-        try:
-            added += (REPO / name).read_text().splitlines()
-        except UnicodeDecodeError:
-            pass
-    added += git("log", "--format=%B", base + "..HEAD").splitlines()
+    lines, names, wrong = list(more), set(names), []
+    if commits:
+        log = lambda *args: git("log", "--no-walk", "--stdin", "--no-color", *args, stdin="\n".join(commits) + "\n")
+        lines += log("--format=%B").split("\n")
+        # --text reads binary files too, which finds words in a picture's metadata.
+        lines += added_lines(log("--format=", "-p", "--cc", "--text", "--unified=0", "--no-ext-diff", "--no-textconv"))
+        names |= set(filter(None, log("--format=", "--name-only", "--no-renames", "--diff-filter=d", "-m").split("\n")))
+        email = local_email()
+        if not email:
+            wrong.append("no email is chosen for this clone, and commits publish one. Set it: " + EMAIL_FIX)
+        for commit, author, committer in (l.split("\t") for l in log("--format=%h%x09%ae%x09%ce").splitlines()):
+            for who in {author, committer} - {email} if email else ():
+                wrong.append("commit %s carries the email %s, not this clone's %s" % (commit, who, email))
     pattern = re.compile(r"/(?:Users|home)/(?!you\b)\w+|" + "|".join(r"(?<!\w)%s(?!\w)" % re.escape(w) for w in sorted(words) if w), re.I)
-    found = [l.strip() for l in added if pattern.search(l)]
-    for l in found:
-        print("private?  %s" % l[:140])
-    pictures = [n for n in (git("diff", "--name-only", base) + git("ls-files", "--others", "--exclude-standard")).splitlines()
-                if n.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".mp4"))]
+    wrong += ["private? " + l.strip()[:140] for l in [*lines, *sorted(names)] if pattern.search(l)]
+    print("%d commits, %d added lines, %d words looked for" % (len(commits), len(lines), len(words)))
+    if not rules.get("private_words"):
+        print("note: no private_words in groups.json, so employer and product names are not looked for")
+    return wrong, sorted(n for n in names if n.lower().endswith(PICTURES))
+
+
+def verdict(wrong, pictures):
     for n in pictures:
         print("look at   %s  (every word in it is published)" % n)
-    print("%d added lines, %d words looked for, %d found" % (len(added), len(words), len(found)))
-    return 1 if found else 0
+    for w in wrong:
+        print("STOP      %s" % w)
+    print("%d found" % len(wrong))
+    return 1 if wrong else 0
+
+
+def check(base):
+    """Fails when anything not yet in BASE, committed or not, holds a word that is private here."""
+    lines, names = added_lines(git("diff", "HEAD", "--unified=0", "--text", "--no-color", "--no-ext-diff", "--no-textconv")), []
+    for name in git("ls-files", "--others", "--exclude-standard").splitlines():
+        lines += (REPO / name).read_text(errors="replace").splitlines()
+        names.append(name)
+    names += git("diff", "HEAD", "--name-only", "--diff-filter=d").splitlines()
+    return verdict(*scan(git("rev-list", "HEAD", "^" + base).split(), lines, names))
+
+
+def pre_push(url):
+    """Git's pre-push hook. Checks the commits this push would add to the remote, asking the
+    remote itself what it has, and blocks when anything is found or cannot be checked."""
+    refs = [l.split() for l in sys.stdin if l.strip()]
+    if not refs:
+        print(NOTHING)
+        return 0
+    try:
+        sent = [(sha, remote_ref) for _, sha, remote_ref, _ in refs if set(sha) != {"0"}]  # zeros delete a ref
+        if not sent:
+            return 0
+        there = {l.split()[0] for l in git("ls-remote", url).splitlines()}
+        tips = [sha for sha, _ in sent]
+        commits = git("rev-list", "--stdin", "--ignore-missing", stdin="\n".join(tips + ["^" + s for s in sorted(there)]) + "\n").split()
+        more = [ref for _, ref in sent]
+        tags = [git("cat-file", "tag", sha) for sha in tips if git("cat-file", "-t", sha).strip() == "tag"]
+        wrong, pictures = scan(commits, more + [l for t in tags for l in t.split("\n") if not l.startswith("tagger ")])
+        wrong += ["a tag carries the email %s, not this clone's" % who for t in tags
+                  for who in re.findall(r"^tagger .*<(.*)>", t, re.M) if who != local_email()]
+        if pictures and os.environ.get("CMUX_SIDEBAR_PICTURES_OK") != "1":
+            wrong.append("pictures cannot be checked. Read every word in them, then push with CMUX_SIDEBAR_PICTURES_OK=1")
+        code = verdict(wrong, pictures)
+    except (Exception, SystemExit) as e:
+        print("cmux-sidebar: the check could not run: %s %s" % (e, (getattr(e, "stderr", None) or "").strip()))
+        code = 1
+    if code:
+        print("cmux-sidebar: NOT pushed. Fix the commits themselves, since a later one does not unpublish them.")
+    return code
 
 
 def main():
@@ -326,12 +1051,13 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("install")
     a.add_argument("--hooks", action="store_true")
+    a.add_argument("--orchestrate", action="store_true", help="record chats, run coordinators; includes --hooks")
     a.add_argument("--skill-only", action="store_true")
     a.add_argument("--name", default="custom")
-    a = sub.add_parser("update")
-    a.add_argument("--name", default="custom")
-    sub.add_parser("doctor")
-    sub.add_parser("hook")
+    for cmd in ("update", "uninstall"):
+        sub.add_parser(cmd).add_argument("--name", default="custom")
+    for cmd in ("doctor", "hook", "build", "who"):
+        sub.add_parser(cmd)
     a = sub.add_parser("group")
     a.add_argument("workspace", nargs="?", default=os.environ.get("CMUX_WORKSPACE_ID"))
     a.add_argument("--title")
@@ -341,18 +1067,41 @@ def main():
     a = sub.add_parser("note")
     a.add_argument("workspace")
     a.add_argument("pairs", nargs="+")
+    a = sub.add_parser("tell")
+    a.add_argument("--to", metavar="NAME")
+    a.add_argument("text", nargs="+")
+    for cmd in ("members", "ensure", "stale", "log"):
+        a = sub.add_parser(cmd)
+        a.add_argument("group", nargs="?")
+    a.add_argument("-n", type=int, default=30)
+    for cmd, what in (("close", "name"), ("reopen", "name"), ("dismiss", "workspace"), ("row-close", "workspace")):
+        sub.add_parser(cmd).add_argument(what)
+    sub.add_parser("filter").add_argument("which", choices=("all", "active"))
+    a = sub.add_parser("chat")
+    a.add_argument("--resume", metavar="ID")
+    a.add_argument("--coordinator", action="store_true")
+    a.add_argument("group")
     a = sub.add_parser("check")
     a.add_argument("base", nargs="?", default="origin/main")
+    a = sub.add_parser("pre-push")
+    a.add_argument("remote")
+    a.add_argument("url")
     o = p.parse_args()
     if o.cmd == "install":
-        install(o.name, o.hooks, o.skill_only)
+        install(o.name, o.hooks, o.orchestrate, o.skill_only)
     elif o.cmd == "update":
         subprocess.run(["git", "-C", str(REPO), "pull", "--ff-only"], check=True)
-        install(o.name, False, False)
+        # The pulled version installs itself, under the name `build` writes to if there is one.
+        name = INSTALLED.read_text() if INSTALLED.exists() else o.name
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "install", "--name", name])
+    elif o.cmd == "uninstall":
+        uninstall(o.name)
     elif o.cmd == "doctor":
         doctor()
     elif o.cmd == "hook":
         hook()
+    elif o.cmd == "build":
+        build()
     elif o.cmd == "group":
         if not o.workspace:
             sys.exit("cmux-sidebar: not in a cmux terminal, so name a workspace")
@@ -364,6 +1113,60 @@ def main():
             sys.exit("cmux-sidebar: not written: no such workspace, or it shows a real progress bar")
     elif o.cmd == "check":
         sys.exit(check(o.base))
+    elif o.cmd == "pre-push":
+        sys.exit(pre_push(o.url))
+    # A row the sidebar opened for one of these closes itself when the command ends.
+    elif o.cmd == "chat":
+        chat_command(o.group, o.resume, o.coordinator)
+    elif o.cmd == "dismiss":
+        set_notes(o.workspace, {"summary": ""})
+    elif o.cmd == "filter":
+        write(STATE / "filter", json.dumps(o.which))
+    elif o.cmd == "row-close":
+        cmux("workspace", "close", o.workspace, "--force")
+        with locked("chats"):
+            for chat in chats().values():
+                if chat["workspace"] == o.workspace and not chat["closed"]:
+                    end(chat)
+    else:
+        orchestrate(o)
+
+
+def orchestrate(o):
+    """The commands about chats and their coordinators."""
+    if not INSTALLED.exists():
+        sys.exit("cmux-sidebar: no chats are recorded here; run cmux-sidebar install --orchestrate")
+    if o.cmd == "tell":
+        text = " ".join(o.text)
+        return tell(sys.stdin.read().strip() if text == "-" else text, o.to)
+    if o.cmd == "close":
+        return close(o.name)
+    refresh()
+    if o.cmd == "reopen":
+        return reopen(o.name)
+    every = chats()
+    if o.cmd == "log":
+        path = BOARDS / (slug(chosen_group(o.group, every)) + ".log")
+        print("\n".join(path.read_text().splitlines()[-o.n:]) if path.exists() else "no messages yet")
+    elif o.cmd == "who":
+        me, group = here(every), chosen_group(None, every)
+        lead = coordinator(every, group)
+        print("chat %s, group %s" % (label(me), group))
+        print("coordinator: %s" % ("this chat" if lead is me else label(lead) if lead else "not running (cmux-sidebar ensure)" if group in coordinated() else "none for this group"))
+        print("board: %s" % (BOARDS / (slug(group) + ".md")))
+    elif o.cmd == "ensure":
+        for group in [chosen_group(o.group, every)] if o.group else coordinated():
+            if group not in coordinated():
+                sys.exit('cmux-sidebar: %s has no coordinator (groups.json: "coordinator": true)' % group)
+            lead = coordinator(every, group)
+            print("%s: %s" % (group, "already running" if lead else start_coordinator(group)))
+    else:
+        group, states, now = chosen_group(o.group, every), doing(every), time.time()
+        listed = stale(every, states) if o.cmd == "stale" else [c for c in every.values() if not c["closed"]]
+        for c in sorted(listed, key=lambda c: c["active"]):
+            if c["group"] == group:
+                print("%-8s  %-28s %-8s last written to %.1f h ago  %s%s" % (c["id"][:8], label(c), states[c["id"]], (now - c["active"]) / 3600,
+                                                                 c["dir"], "  (coordinator)" if coordinator(every, group) is c else ""))
 
 
 if __name__ == "__main__":

@@ -422,7 +422,7 @@ function endAndClose(id) {
   setCloseTick(closeTick() + 1);
   cmux("workspace.create", {
     title: HIDDEN_TITLES[2],
-    initial_command: "'" + WIDGET_STATE.close + "' " + id,
+    initial_command: WIDGET_STATE.close + " " + id,
     focus: false,
   });
 }
