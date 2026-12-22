@@ -16,7 +16,8 @@
 //
 // Install:  cmux-sidebar-build (in Grayson's dotfiles) writes this file to
 //           ~/.config/cmux/sidebars/grayson.js with the widget state filled
-//           in; see WIDGET_STATE below. cmux names a sidebar after its file.
+//           in; see WIDGET_STATE below. On other Macs `cmux-sidebar install`
+//           (in skill/scripts) does. cmux names a sidebar after its file.
 // Use:      right-click the sidebar toggle button and pick "grayson",
 //           or run `cmux sidebar select grayson`.
 //
@@ -1558,8 +1559,11 @@ function groupEditRow(groupId) {
 // and its data context carries only cmux's own state, so cmux-sidebar-build (in
 // Grayson's dotfiles) writes the installed copy of this file with the line
 // below replaced by the current state; cmux hot-reloads the file when it
-// changes. Run from the repo directly, the line stays null and the widget band
-// is hidden. Shape:
+// changes. `cmux-sidebar build` (skill/scripts) does the same on other Macs,
+// with only the parts about chats. Run from the repo directly, the line stays
+// null and the widget band is hidden. filterCmd, dismiss, close and groupChat
+// go on a command line as they are, so each can be a path or a path and a
+// subcommand. Shape:
 //   { fullScreen: true|false|null,
 //     gate: "<path to sandbroker-gate>",
 //     groupChat: "<path to claude-group-chat>",

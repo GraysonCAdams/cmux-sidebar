@@ -1,6 +1,6 @@
 {
   "groups": [
-    { "name": "Website", "color": "Blue", "paths": ["~/code/website*"], "titles": ["website*"] },
+    { "name": "Website", "color": "Blue", "paths": ["~/code/website*"], "titles": ["website*"], "coordinator": true },
     { "name": "Docs", "color": "Purple", "paths": ["~/code/handbook"], "titles": ["docs*"] }
   ],
   "default": "repo",
