@@ -1,6 +1,7 @@
 """skill/scripts/cmux-sidebar against a stand-in cmux and a temporary home folder."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -816,6 +817,37 @@ class Chats(Case):
         fake.chmod(0o755)
         self.env.update(CMUX_SIDEBAR_CLAUDE=str(fake), SHELL="/bin/bash")
         return self.run_tool("chat", *args, stdin="\n").stdout.split("\n")
+
+    def test_a_chat_starts_another_with_its_task(self):
+        work = self.home / "work"
+        work.mkdir()
+        self.chat("one", "site-menu", dir=str(work))
+        self.as_chat("one")
+        text = 'From the person: "add a \'search\' box"\n$HOME `x`'
+        self.assertIn("no chat runs in it yet", self.run_tool("start", "Site Search", "-", stdin=text).stdout)
+        row = self.opened()[-1]
+        self.assertEqual((row["title"], row["group_id"], row["focus"]), ("site-search", "workspace_group:0", False))
+        args = shlex.split(row["initial_command"])[2:]
+        out = self.started(*args)
+        self.assertEqual(out[0], str(work))
+        prompt = "\n".join(out[1:])
+        self.assertIn("The chat `site-menu` started you", prompt)
+        self.assertIn(text, prompt)
+        self.assertIn("site-menu started site-search: From the person", (self.dir / "groups/site.log").read_text())
+        self.run_tool("start", "site-far", "--dir", str(self.home), "x")
+        self.assertEqual(self.started(*shlex.split(self.opened()[-1]["initial_command"])[2:])[0], str(self.home))
+
+    def test_start_refuses_what_belongs_elsewhere(self):
+        self.rules(groups=[{"name": "Site", "coordinator": True}, {"name": "Docs", "coordinator": True}], orchestrator=True)
+        self.chat("one", "site-menu")
+        self.chat("two", "site-search")
+        self.as_chat("one")
+        for args, why in ((("site-search",), "tell --to site-search"), (("site",), "taken for a coordinator"), (("orchestrator",), "taken for a coordinator"),
+                          (("docs-api", "--group", "Docs"), "tell --to docs"), (("site-x", "--dir", "/nowhere"), "no such folder")):
+            self.assertIn(why, self.fails("start", *args, "x"))
+        self.assertIn("starts no chats itself", self.fails("start", "site-x", "--group", "orchestrator", "x"))
+        self.assertIn("needs a name and a task", self.fails("start", "site-x", "-"))
+        self.assertEqual(self.opened(), [])
 
     def test_a_group_s_chats_start_and_resume_where_they_belong(self):
         work, site = self.home / "work", self.home / "site-main"

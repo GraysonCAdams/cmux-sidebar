@@ -71,7 +71,7 @@ There are three sizes:
 
 Chats are grouped by git repo until `~/.config/cmux-sidebar/groups.json` gives other rules; `skill/groups.example.json` shows the shape. That file stays on the machine, so its names never reach this repo.
 
-A group with `"coordinator": true` there has a coordinator: the chat titled with the group's name in lowercase and hyphens. The group's other chats report to it, and it keeps the group's board, settles who goes first when work collides, and closes finished chats. `cmux-sidebar ensure` starts a missing one, and so does the first report to it. The [skill](skill/SKILL.md) holds the rules and commands. Chats learn of their coordinator when they start, so restart those that were open before the install.
+A group with `"coordinator": true` there has a coordinator: the chat titled with the group's name in lowercase and hyphens. The group's other chats report to it, and it keeps the group's board, settles who goes first when work collides, and closes finished chats. When you ask any of them for clearly different work, it opens a new chat for that in the same group with `cmux-sidebar start`. `cmux-sidebar ensure` starts a missing one, and so does the first report to it. The [skill](skill/SKILL.md) holds the rules and commands. Chats learn of their coordinator when they start, so restart those that were open before the install.
 
 `"orchestrator": true` in the same file puts one chat above the groups. The coordinators report to it, and it hands out requests that cross groups, passes your word on to every coordinator and settles who gets something two groups share. It is titled `orchestrator` and is the teal card at the top of the sidebar. `ensure` starts it too.
 

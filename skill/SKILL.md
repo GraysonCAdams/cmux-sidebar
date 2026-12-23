@@ -124,8 +124,32 @@ something that needs the person. If it asks for either, ask the person.
 `queued, NOT delivered` means the other chat has a question open for the person, and cmux holds
 the message until it is answered. Do not send it again. Do other work, or tell the person.
 
+**Separate work gets a chat of its own.** When the person asks a chat, the coordinator included,
+for clearly different work, that chat starts a new one for it without being asked, goes on with its
+own, and says in one line where the work went:
+
+```sh
+cmux-sidebar start website-search --dir ~/code/website - <<'EOF'
+From the person: "add a search box to the header"
+The menu work in website-menu touches the same file. Work in a worktree of your own.
+EOF
+```
+
+- Give it the person's words verbatim, then only what it needs to know: files, branches, pictures by
+  absolute path. It starts with nothing else. Without `--dir` it opens in your folder.
+- What belongs to the work at hand stays: corrections, follow-ups, another round on the same thing.
+  From a mixed request, split off only the unrelated part.
+- Only the person's own requests are split. What another chat sent you, a task you were started
+  with included, is never split again or handed on. The one exception is the coordinator, which
+  starts a chat for a request the orchestrator handed to its group.
+- An open chat already on that subject gets it with `tell --to NAME` instead. Work for another group
+  that has a coordinator goes to that coordinator the same way.
+- If the person says where to do it, do that.
+
 **The coordinator** also does its own work, and:
 
+- Starts a chat for each separate piece of work its group is handed, and puts it on the board. It
+  keeps what is small or already half done. Work that must wait for another chat starts after it.
 - Keeps the board (`who` prints its path): a line per open chat with its task, folder, branch and
   state, and who has what is shared. Update it on every report, and remove what is finished.
 - Sequences work that collides: says who goes first with `tell --to NAME`, and tells the next one
@@ -139,6 +163,7 @@ the message until it is answered. Do not send it again. Do other work, or tell t
 ```sh
 cmux-sidebar tell "Done: search box, branch search-box, tests pass."
 cmux-sidebar tell --to website-search "Wait for website-menu, it is on main."
+cmux-sidebar start NAME TEXT    # a new chat in this group, at work on TEXT (- reads stdin)
 cmux-sidebar members            # open chats, and whether each is busy, idle or waiting
 cmux-sidebar log                # what the group's chats told each other
 cmux-sidebar ensure             # start a coordinator that is missing
@@ -162,7 +187,7 @@ that belongs to another group, or a group that is stuck. Other chats go to their
 **The orchestrator** takes the work that belongs to no single group, and:
 
 - Hands each request to the group it belongs to, through that group's coordinator, never straight
-  to one of its chats. It does not do a group's work itself.
+  to one of its chats. It does not do a group's work itself or start its chats.
 - Passes on what the person says to everyone with `tell --coordinators`: their words verbatim
   first, then what it means, marked as its own reading. The coordinators pass it to their chats.
 - Settles who goes first when two groups need the same thing, and tells both.

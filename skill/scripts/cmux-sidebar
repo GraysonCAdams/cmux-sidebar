@@ -14,6 +14,8 @@ Chats and coordinators (after install --orchestrate). NAME is a chat's title or 
   cmux-sidebar who                         this chat's group, coordinator and board
   cmux-sidebar tell [--to NAME] TEXT|-     message your coordinator, or one chat
   cmux-sidebar tell --coordinators TEXT|-  message every group's coordinator
+  cmux-sidebar start NAME [--group G] [--dir D] TEXT|-
+                                           a new chat in a row of its own, at work on TEXT
   cmux-sidebar members [GROUP]             a group's open chats and what each is doing
   cmux-sidebar log [GROUP] [-n N]          what the group's chats told each other
   cmux-sidebar ensure [GROUP]              start a missing coordinator, or the orchestrator
@@ -62,6 +64,7 @@ EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 STATE = HOME / ".local/state/cmux-sidebar"
 CHATS = STATE / "chats"            # one JSON record per Claude session
 BOARDS = STATE / "groups"          # SLUG.md, the coordinator's board, and SLUG.log
+TASKS = STATE / "tasks"            # what `start` gave each new chat, kept for a day
 SENT = STATE / "sent.json"         # messages not yet known to be delivered
 INSTALLED = STATE / "sidebar"      # name of the sidebar `build` writes; there after install --orchestrate
 LABEL = "com.cmux-sidebar.build"
@@ -664,9 +667,55 @@ Load the cmux-sidebar skill and follow its Orchestration section, "The orchestra
 Then stop. Messages from the coordinators and the person wake you."""
 
 
-def chat_command(group, resume, coordinating):
-    """Becomes the Claude chat of a row that was just made for it: a new chat of the group, its
-    coordinator, or a closed one resumed."""
+TASK_BRIEF = """You are the chat `{name}` in the cmux group {group}. {sender} started you for the task below. \
+Do it here, all of it: do not split it or hand it to another chat. What only the person can decide or approve, \
+ask them in this chat. If the group has a coordinator, report to it as the cmux-sidebar skill says.
+
+{text}"""
+
+
+def start(name, group, folder, text):
+    """Opens a chat in a row of its own and gives it TEXT as its task."""
+    refresh()
+    every = chats()
+    me, name = here(every), slug(name)
+    own = (me or {}).get("group")
+    group = chosen_group(group, every)
+    if not name or not text:
+        sys.exit("cmux-sidebar: a new chat needs a name and a task")
+    if group == TOP:
+        sys.exit("cmux-sidebar: the orchestrator starts no chats itself; name a group's coordinator with tell --to")
+    if me and group != own and group in coordinated():
+        sys.exit("cmux-sidebar: %s has its own coordinator; hand it the task: cmux-sidebar tell --to %s" % (group, slug(group)))
+    if name in (TOP, slug(group)):
+        sys.exit("cmux-sidebar: a chat called %s would be taken for a coordinator; use %s-TOPIC" % (name, slug(group)))
+    if any(not c["closed"] and c["group"] == group and slug(c["title"]) == name for c in every.values()):
+        sys.exit("cmux-sidebar: %s is already open; send it the task: cmux-sidebar tell --to %s" % (name, name))
+    folder = os.path.abspath(os.path.expanduser(folder)) if folder else me["dir"] if me and group == own else None
+    if folder and not os.path.isdir(folder):
+        sys.exit("cmux-sidebar: no such folder: %s" % folder)
+    # In a file: the row's command is a line typed into a shell, which a long or quoted task would break.
+    TASKS.mkdir(parents=True, exist_ok=True)
+    for old in TASKS.iterdir():
+        if time.time() - old.stat().st_mtime > 86400:
+            old.unlink(missing_ok=True)
+    task = TASKS / ("%s-%d.md" % (name, time.time_ns()))
+    write(task, TASK_BRIEF.format(name=name, group=group, text=text,
+                                  sender="The chat `%s`" % label(me) if me else "The person"))
+    open_row(group, name, "chat", "--task", str(task), *(["--dir", folder] if folder else []), group)
+    note_down(group, "%s started %s: %s" % (label(me) if me else "a terminal", name, text))
+    for _ in range(20):
+        refresh()
+        if any(not c["closed"] and c["group"] == group and slug(c["title"]) == name for c in chats().values()):
+            print("%s: started in %s" % (name, group))
+            return
+        time.sleep(WAIT)
+    print("%s: its row is open in %s, but no chat runs in it yet. Read its screen: Claude Code may be asking whether to trust the folder." % (name, group))
+
+
+def chat_command(group, resume, coordinating, task=None, at=None):
+    """Becomes the Claude chat of a row that was just made for it: a new chat of the group, one with
+    a task, its coordinator, or a closed one resumed."""
     every, args = chats(), []
     if resume:
         chat = every.get(resume)
@@ -682,7 +731,9 @@ def chat_command(group, resume, coordinating):
         rule = next((g for g in load_rules().get("groups", []) if g["name"] == group and group != TOP), {})
         folders = [d for p in rule.get("paths", []) for d in sorted(glob.glob(os.path.expanduser(p)))]
         folders += [c["dir"] for c in sorted(every.values(), key=lambda c: -c["active"]) if c["group"] == group]
-        folder = next((d for d in folders if d and os.path.isdir(d)), str(HOME))
+        folder = next((d for d in [at] + folders if d and os.path.isdir(d)), str(HOME))
+        if task:
+            args = [Path(task).read_text()]
         if coordinating:
             args = [(TOP_BRIEF if group == TOP else BRIEF).format(group=group, board=BOARDS / (slug(group) + ".md"))]
     os.chdir(folder)
@@ -799,10 +850,12 @@ def role(every, chat):
     if group not in coordinated():
         return None
     if slug(chat["title"]) == slug(group):
-        return ("You coordinate the cmux group %s: its other chats report to you. Your board is %s. Before you act on a message, read Orchestration in the cmux-sidebar skill." % (group, BOARDS / (slug(group) + ".md"))
+        return ("You coordinate the cmux group %s: its other chats report to you. Your board is %s. Before you act on a message, read Orchestration in the cmux-sidebar skill. "
+                "Give separate work a chat of its own: cmux-sidebar start." % (group, BOARDS / (slug(group) + ".md"))
                 + (" The orchestrator is above you: `cmux-sidebar tell` reaches it." if orchestrated() else ""))
     return ("This chat is in the cmux group %s, which has a coordinator, the chat `%s`. Read Orchestration in the cmux-sidebar skill, "
-            "and tell the coordinator when you start, finish or get blocked on a task: cmux-sidebar tell \"...\"" % (group, slug(group)))
+            "and tell the coordinator when you start, finish or get blocked on a task: cmux-sidebar tell \"...\". "
+            "When the person asks for clearly different work, start a chat for it: cmux-sidebar start" % (group, slug(group)))
 
 
 def hook():
@@ -1196,6 +1249,11 @@ def main():
     whom.add_argument("--to", metavar="NAME")
     whom.add_argument("--coordinators", action="store_true")
     a.add_argument("text", nargs="+")
+    a = sub.add_parser("start")
+    a.add_argument("name")
+    a.add_argument("--group")
+    a.add_argument("--dir")
+    a.add_argument("text", nargs="+")
     for cmd in ("members", "ensure", "stale", "log"):
         a = sub.add_parser(cmd)
         a.add_argument("group", nargs="?")
@@ -1206,6 +1264,8 @@ def main():
     a = sub.add_parser("chat")
     a.add_argument("--resume", metavar="ID")
     a.add_argument("--coordinator", action="store_true")
+    a.add_argument("--task", metavar="FILE")
+    a.add_argument("--dir")
     a.add_argument("group")
     a = sub.add_parser("check")
     a.add_argument("base", nargs="?", default="origin/main")
@@ -1244,7 +1304,7 @@ def main():
     elif o.cmd == "pre-push":
         sys.exit(pre_push(o.url))
     elif o.cmd == "chat":
-        chat_command(o.group, o.resume, o.coordinator)
+        chat_command(o.group, o.resume, o.coordinator, o.task, o.dir)
     elif o.cmd in ("dismiss", "filter", "row-close"):
         in_hidden_row(o)
     else:
@@ -1271,9 +1331,10 @@ def orchestrate(o):
     """The commands about chats and their coordinators."""
     if not INSTALLED.exists():
         sys.exit("cmux-sidebar: no chats are recorded here; run cmux-sidebar install --orchestrate")
-    if o.cmd == "tell":
+    if o.cmd in ("tell", "start"):
         text = " ".join(o.text)
-        return tell(sys.stdin.read().strip() if text == "-" else text, o.to, o.coordinators)
+        text = sys.stdin.read().strip() if text == "-" else text
+        return start(o.name, o.group, o.dir, text) if o.cmd == "start" else tell(text, o.to, o.coordinators)
     if o.cmd == "close":
         return close(o.name)
     refresh()
