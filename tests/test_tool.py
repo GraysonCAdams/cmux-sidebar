@@ -591,6 +591,88 @@ class Chats(Case):
         self.assertIn("already running", self.run_tool("ensure").stdout)
         self.assertIn("no coordinator", self.fails("ensure", "Docs"))
 
+    # ---- the orchestrator, above the groups
+
+    def above(self, on=True, **kw):
+        """Turns the orchestrator on, with coordinators for both groups, and opens its chat."""
+        self.rules(groups=[{"name": "Site", "coordinator": True}, {"name": "Docs", "coordinator": True}], default={"name": "Rest"}, **({"orchestrator": True} if on else {}))
+        at = int(time.time() - 9 * 3600)
+        (self.home / "top.jsonl").write_text("{}")
+        (self.dir / "chats/top.json").write_text(json.dumps(dict(id="top", title="orchestrator", named=True, group=None, dir=str(self.home), pid=os.getpid(), closed=None,
+            started=at, prompt=at, stop=at, active=at, turn="person", busy=False, asks=False, surface="S-top", workspace="W-top", transcript=str(self.home / "top.jsonl"))))
+        self.put(rows={**self.get("rows"), "S-top": ["W-top", "orchestrator", "claude"]},
+                 workspaces=self.get("workspaces") + [{"id": "W-top", "custom_title": "orchestrator", "has_custom_title": True}])
+
+    def test_a_coordinator_reports_to_the_orchestrator_and_it_reaches_them_all(self):
+        self.chat("lead", "site")
+        self.chat("one", "site-search")
+        self.chat("doc", "docs", "Docs")
+        self.above()
+        self.as_chat("one")
+        self.run_tool("tell", "for my coordinator")
+        self.assertEqual(self.get("messages")[-1]["recipient_surface_id"], "S-lead")
+        self.assertIn("orchestrator: orchestrator", self.run_tool("who").stdout)
+        self.as_chat("lead")
+        self.assertIn("orchestrator: delivered", self.run_tool("tell", "site needs docs").stdout)
+        self.assertEqual(self.get("messages")[-1]["recipient_surface_id"], "S-top")
+        self.as_chat("top")
+        self.assertIn("site -> orchestrator: site needs docs", self.run_tool("log").stdout)
+        self.assertIn("name a chat", self.fails("tell", "who gets this"))
+        before = len(self.get("messages"))
+        self.run_tool("tell", "--coordinators", "the person says: freeze")
+        self.assertEqual([m["recipient_surface_id"] for m in self.get("messages")[before:]], ["S-lead", "S-doc"])
+        seen = self.run_tool("members").stdout
+        for part in ("site-search", "[Site]", "[Docs]  (coordinator)", "(orchestrator)"):
+            self.assertIn(part, seen)
+        self.assertIn("coordinator of Docs: docs", self.run_tool("who").stdout)
+        self.assertIn("You are the orchestrator", self.hook("top", hook_event_name="SessionStart").stdout)
+
+    def test_the_orchestrator_stays_open_and_in_no_group(self):
+        self.chat("one", "site-search", hours=9)
+        self.above()
+        self.assertNotIn("orchestrator", self.run_tool("stale", "orchestrator").stdout)
+        self.assertIn("site-search", self.run_tool("stale", "orchestrator").stdout)
+        self.assertIn("it is the orchestrator", self.fails("close", "orchestrator"))
+        self.assertIn("left ungrouped", self.run_tool("group", "W-top", "--title", "orchestrator").stdout)
+        self.assertIn("moved to Rest", self.run_tool("group", "W-new", "--title", "notes").stdout)
+
+    def test_a_long_idle_chat_in_no_group_does_not_stop_the_build(self):
+        self.above(on=False)
+        self.assertIn("W-top", self.widget()["due"])
+
+    def test_a_missing_orchestrator_is_started_once_above_the_groups(self):
+        self.chat("lead", "site")
+        self.above()
+        (self.dir / "chats/top.json").unlink()
+        self.as_chat("lead")
+        for text in ("first", "second"):
+            self.run_tool("tell", text)
+        rows = self.opened()
+        self.assertEqual([r["title"] for r in rows], ["orchestrator"])
+        self.assertNotIn("group_id", rows[0])
+        self.assertTrue(rows[0]["initial_command"].endswith("chat --coordinator orchestrator"))
+        self.assertIn("site -> orchestrator: second", self.run_tool("log", "orchestrator").stdout)
+        self.assertIn("You are the orchestrator", self.started("--coordinator", "orchestrator")[1])
+
+    def test_without_the_setting_a_chat_called_orchestrator_is_like_any_other(self):
+        self.chat("lead", "site")
+        self.above(on=False)
+        self.as_chat("lead")
+        self.assertIn("name another one", self.fails("tell", "hello"))
+        self.assertNotIn("orchestrator", self.run_tool("ensure").stdout)
+        self.assertIn("moved to Rest", self.run_tool("group", "W-top", "--title", "orchestrator").stdout)
+
+    def test_the_orchestrator_hears_of_a_message_whose_sender_has_closed(self):
+        self.chat("lead", "site")
+        self.above()
+        self.put(deliver="queued")
+        (self.dir / "sent.json").write_text(json.dumps([dict(id="m1", at=0, to="lead", name="site", group="Site", surface="S-lead", sender="gone")]))
+        self.put(messages=[{"id": "m1", "recipient_surface_id": "S-lead", "state": "queued"}])
+        self.run_tool("build")
+        told = self.get("messages")[1:]
+        self.assertEqual([m["recipient_surface_id"] for m in told], ["S-top"])
+        self.assertIn("A closed chat's message to site", told[0]["body"])
+
     def test_stale_lists_only_idle_chats_nobody_waits_on(self):
         self.chat("lead", "site", hours=9)
         self.chat("old", "site-old", hours=3)

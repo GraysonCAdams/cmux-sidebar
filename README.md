@@ -71,9 +71,11 @@ Chats are grouped by git repo until `~/.config/cmux-sidebar/groups.json` gives o
 
 A group with `"coordinator": true` there has a coordinator: the chat titled with the group's name in lowercase and hyphens. The group's other chats report to it, and it keeps the group's board, settles who goes first when work collides, and closes finished chats. `cmux-sidebar ensure` starts a missing one, and so does the first report to it. The [skill](skill/SKILL.md) holds the rules and commands. Chats learn of their coordinator when they start, so restart those that were open before the install.
 
+`"orchestrator": true` in the same file puts one chat above the groups. The coordinators report to it, and it hands out requests that cross groups, passes your word on to every coordinator and settles who gets something two groups share. It is titled `orchestrator` and is the teal card at the top of the sidebar. `ensure` starts it too.
+
 cmux only answers programs started inside it, unless `cmux.json` sets `automation.socketControlMode` to `automation`, which lets any program of yours drive cmux. Orchestration works without that: the launchd agent then reads only the records that the chats' hooks keep, so a row renamed or moved by hand is picked up at the next prompt or reply in any chat.
 
-Not included: the usage tiles, the vault lines, the `orchestrator` card and decision counts, which need Grayson's dotfiles. Only Claude Code chats are recorded, not Codex ones.
+Not included: the usage tiles, the vault lines, decision counts and the outstanding count on the `orchestrator` card, which need Grayson's dotfiles. Only Claude Code chats are recorded, not Codex ones.
 
 ### The skill
 

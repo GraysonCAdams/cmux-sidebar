@@ -13,12 +13,15 @@ Claude chats of a group work under a coordinator.
 Chats and coordinators (after install --orchestrate). NAME is a chat's title or the start of its id:
   cmux-sidebar who                         this chat's group, coordinator and board
   cmux-sidebar tell [--to NAME] TEXT|-     message your coordinator, or one chat
+  cmux-sidebar tell --coordinators TEXT|-  message every group's coordinator
   cmux-sidebar members [GROUP]             a group's open chats and what each is doing
   cmux-sidebar log [GROUP] [-n N]          what the group's chats told each other
-  cmux-sidebar ensure [GROUP]              start a missing coordinator
+  cmux-sidebar ensure [GROUP]              start a missing coordinator, or the orchestrator
   cmux-sidebar stale [GROUP]               finished-looking chats: idle 2 h, waiting on nobody
   cmux-sidebar close NAME                  close a finished chat; it can be reopened
   cmux-sidebar reopen NAME                 resume a closed chat in its group
+With "orchestrator": true in groups.json, one chat above the groups is titled `orchestrator`.
+Coordinators report to it, and GROUP can be `orchestrator`: every group at once.
 
 Run by other programs, not by hand:
   hook                                     Claude Code's hooks, event on stdin
@@ -70,6 +73,7 @@ WAIT = float(os.environ.get("CMUX_SIDEBAR_WAIT", "1"))
 CLOSED_MAX = 20     # closed chats per group in the new-chat picker
 COLORS = ("Blue", "Orange", "Green", "Red", "Purple", "Teal", "Amber", "Rose", "Indigo", "Olive")
 NOTES = "notes:"
+TOP = "orchestrator"  # title of the chat above the groups; sidebar.js draws its card by this title
 
 
 def cmux(*args):
@@ -149,6 +153,8 @@ def repo_name(directory):
 
 def pick_group(rules, title, directory):
     """(group name, color or None), or None to leave the workspace alone. First match wins."""
+    if rules.get("orchestrator") and (title or "").strip().lower() == TOP:
+        return None
     directory = os.path.realpath(directory) if directory else ""
     for g in rules.get("groups", []):
         for pattern in g.get("titles", []):
@@ -436,12 +442,27 @@ def coordinated():
 def coordinator(every, group):
     """The open chat titled with the group's slug, in a group that has coordinators. The oldest,
     when a second chat shares its row."""
+    if group not in coordinated():  # a chat in no group has None
+        return None
     hits = [c for c in every.values() if not c["closed"] and c["group"] == group and slug(c["title"]) == slug(group)]
-    return min(hits, key=lambda c: c["started"]) if hits and group in coordinated() else None
+    return min(hits, key=lambda c: c["started"]) if hits else None
+
+
+def orchestrated():
+    return bool(load_rules().get("orchestrator"))
+
+
+def orchestrator(every):
+    """The open chat above the groups: titled TOP and in no group. The oldest, if there are two."""
+    hits = [c for c in every.values() if not c["closed"] and not c["group"] and slug(c["title"]) == TOP]
+    return min(hits, key=lambda c: c["started"]) if hits and orchestrated() else None
 
 
 def chosen_group(name, every):
-    """The group a command is about: the one named, else this chat's."""
+    """The group a command is about: the one named, else this chat's. TOP stands for all of them."""
+    me = here(every)
+    if orchestrated() and (slug(name) == TOP if name else me and me is orchestrator(every)):
+        return TOP
     if name is None:
         name = (here(every) or {}).get("group")
         if name is None:
@@ -463,32 +484,59 @@ def inbox(surface, *more):
     return got and [m for m in got["messages"] if m["recipient_surface_id"] == surface]
 
 
-def tell(text, to):
+def tell(text, to, everyone=False):
+    """Messages one chat, or every coordinator. Without a name: a chat's coordinator, and a
+    coordinator's orchestrator."""
     refresh()
     every = chats()
     me = here(every)
-    sender = label(me) if me else "a terminal"
+    if everyone:
+        there = {g["name"] for g in groups()}
+        failed = []
+        for group in [g for g in coordinated() if g in there]:
+            lead = coordinator(every, group)
+            if lead is None or lead is not me:
+                try:
+                    send(text, every, me, lead, group)
+                except SystemExit as e:
+                    failed.append(str(e))
+        if failed:
+            sys.exit("\n".join(failed))
+        return
     if to:
-        chat = find(to, every, group=(me or {}).get("group"))
-    else:
-        group = chosen_group(None, every)
-        if group not in coordinated():
-            sys.exit('cmux-sidebar: %s has no coordinator (groups.json: "coordinator": true)' % group)
-        chat = coordinator(every, group)
-        if chat is None:
-            note_down(group, "%s -> %s: %s" % (sender, slug(group), text))
-            print("%s: %s. Your message is in the group's log, which it reads first." % (slug(group), start_coordinator(group)))
-            return
+        # The orchestrator can be named before it runs.
+        if orchestrated() and slug(to) == TOP:
+            return send(text, every, me, orchestrator(every), TOP)
+        return send(text, every, me, find(to, every, group=(me or {}).get("group")), None)
+    group = chosen_group(None, every)
+    if group == TOP:
+        sys.exit("cmux-sidebar: this is the orchestrator; name a chat with --to, or use --coordinators")
+    if group not in coordinated():
+        sys.exit('cmux-sidebar: %s has no coordinator (groups.json: "coordinator": true)' % group)
+    lead = coordinator(every, group)
+    if me and lead is me and orchestrated():
+        return send(text, every, me, orchestrator(every), TOP)
+    send(text, every, me, lead, group)
+
+
+def send(text, every, me, chat, group):
+    """Delivers to CHAT. None is the missing coordinator of GROUP, or orchestrator, which is started."""
+    sender = label(me) if me else "a terminal"
+    if chat is None:
+        note_down(group, "%s -> %s: %s" % (sender, slug(group), text))
+        print("%s: %s. Your message is in its log, which it reads first." % (slug(group), start_coordinator(group)))
+        return
     if me and chat["id"] == me["id"]:
         sys.exit("cmux-sidebar: that is this chat; name another one with --to")
     r = cmux("agent", "message", chat["surface"], "--from", sender, "--json", "--", text)
     if r.returncode != 0:
-        sys.exit("cmux-sidebar: not sent: " + r.stderr.strip())
+        sys.exit("cmux-sidebar: not sent to %s: %s" % (label(chat), r.stderr.strip()))
     message = json.loads(r.stdout)
-    note_down(chat["group"], "%s -> %s: %s" % (sender, label(chat), text))
+    log = TOP if chat is orchestrator(every) else chat["group"]
+    note_down(log, "%s -> %s: %s" % (sender, label(chat), text))
     with locked("sent"):
         write(SENT, json.dumps(read_json(SENT, []) + [dict(
-            id=message["id"], at=int(time.time()), to=chat["id"], name=label(chat), group=chat["group"],
+            id=message["id"], at=int(time.time()), to=chat["id"], name=label(chat), group=log,
             surface=chat["surface"], sender=me and me["id"])]))
     for _ in range(4):
         state = next((m for m in inbox(chat["surface"]) or [] if m["id"] == message["id"]), message)
@@ -496,7 +544,7 @@ def tell(text, to):
             break
         time.sleep(WAIT)
     if state["state"] == "failed":
-        sys.exit("cmux-sidebar: not delivered: %s" % (state.get("failure_reason") or "cmux refused it"))
+        sys.exit("cmux-sidebar: not delivered to %s: %s" % (label(chat), state.get("failure_reason") or "cmux refused it"))
     if state["state"] != "queued":
         print("%s: delivered" % label(chat))
     elif doing(every)[chat["id"]] == "waiting":
@@ -506,7 +554,8 @@ def tell(text, to):
 
 
 def report_held():
-    """Tells the sender, once, about each message cmux has not delivered in HELD seconds."""
+    """Tells the sender, once, about each message cmux has not delivered in HELD seconds. A sender
+    that has closed is stood in for by the orchestrator, or else by a notification."""
     old = [m for m in read_json(SENT, []) if time.time() - m["at"] >= HELD]
     if not old:
         return
@@ -523,8 +572,10 @@ def report_held():
                 text = "Your message to %s from %s is still not delivered: %s. Do not send it again; tell the person if it matters." % (
                     m["name"], time.strftime("%H:%M", time.localtime(m["at"])), why)
                 note_down(m["group"], "cmux-sidebar: undelivered to %s: %s" % (m["name"], why))
-                if m["sender"] in states:
-                    cmux("agent", "message", every[m["sender"]]["surface"], "--from", "cmux-sidebar", "--", text)
+                heir = every[m["sender"]] if m["sender"] in states else orchestrator(every)
+                if heir and heir["id"] != m["to"]:
+                    text = text if heir["id"] == m["sender"] else text.replace("Your message", "A closed chat's message", 1)
+                    cmux("agent", "message", heir["surface"], "--from", "cmux-sidebar", "--", text)
                 else:
                     cmux("notify", "--title", "cmux-sidebar", "--body", text)
         write(SENT, json.dumps(left))
@@ -532,16 +583,18 @@ def report_held():
 
 def open_row(group, title, *command):
     """A new row at the end of GROUP running this tool with COMMAND, in the background. cmux drops
-    a group when its last chat closes, so the group may have to be made again."""
+    a group when its last chat closes, so the group may have to be made again. TOP is in none."""
     with locked("group"):
+        place = {} if group == TOP else {"group_id": group_ref(group, groups()), "group_placement": "end"}
         r = cmux("rpc", "workspace.create", json.dumps({
-            "title": title, "group_id": group_ref(group, groups()), "group_placement": "end", "focus": False,
+            "title": title, **place, "focus": False,
             "initial_command": " ".join(map(shlex.quote, [str(LINK), *command]))}))
     if r.returncode != 0:
         sys.exit("cmux-sidebar: could not open a row: " + r.stderr.strip())
 
 
 def start_coordinator(group):
+    """Starts the coordinator of GROUP, or for TOP the orchestrator."""
     mark = BOARDS / (slug(group) + ".starting")
     with locked("coordinator"):  # two chats can miss the same coordinator at once
         if mark.exists() and time.time() - mark.stat().st_mtime < 120:
@@ -554,9 +607,9 @@ def start_coordinator(group):
 
 def stale(every, states):
     """Open chats nobody has written to for STALE seconds, that are neither at work nor waiting on
-    the person, and do not coordinate their group. Messages from other chats do not count."""
+    the person, and do not coordinate. Messages from other chats do not count."""
     return [c for c in every.values() if states.get(c["id"]) == "idle" and time.time() - c["active"] >= STALE
-            and coordinator(every, c["group"]) is not c]
+            and coordinator(every, c["group"]) is not c and orchestrator(every) is not c]
 
 
 def close(name):
@@ -564,7 +617,8 @@ def close(name):
     every = chats()
     chat = find(name, every, group=(here(every) or {}).get("group"))
     state, queued = doing(every)[chat["id"]], inbox(chat["surface"], "--state", "queued")
-    why = ("it coordinates %s" % chat["group"] if coordinator(every, chat["group"]) is chat else
+    why = ("it is the orchestrator" if orchestrator(every) is chat else
+           "it coordinates %s" % chat["group"] if coordinator(every, chat["group"]) is chat else
            "it is at work" if state == "busy" else
            "it is waiting on an answer from the person" if state == "waiting" else
            "cmux does not say whether it has messages" if queued is None else
@@ -602,6 +656,12 @@ Load the cmux-sidebar skill and follow its Orchestration section.
 2. Write the group's board at {board}: for each chat, what it is doing, in which folder and on which branch.
 Then stop. Messages from the chats wake you."""
 
+TOP_BRIEF = """You are the orchestrator in cmux: the one chat above the groups, which their coordinators report to. \
+Load the cmux-sidebar skill and follow its Orchestration section, "The orchestrator" above all.
+1. Run `cmux-sidebar log` for messages sent before you started, and `cmux-sidebar members` for every group's chats.
+2. Write your board at {board}: for each group, its coordinator, what is under way and what is shared with other groups.
+Then stop. Messages from the coordinators and the person wake you."""
+
 
 def chat_command(group, resume, coordinating):
     """Becomes the Claude chat of a row that was just made for it: a new chat of the group, its
@@ -618,12 +678,12 @@ def chat_command(group, resume, coordinating):
         if chat["named"]:
             cmux("workspace-action", "--workspace", os.environ["CMUX_WORKSPACE_ID"], "--action", "rename", "--title", chat["title"])
     else:
-        rule = next((g for g in load_rules().get("groups", []) if g["name"] == group), {})
+        rule = next((g for g in load_rules().get("groups", []) if g["name"] == group and group != TOP), {})
         folders = [d for p in rule.get("paths", []) for d in sorted(glob.glob(os.path.expanduser(p)))]
         folders += [c["dir"] for c in sorted(every.values(), key=lambda c: -c["active"]) if c["group"] == group]
         folder = next((d for d in folders if d and os.path.isdir(d)), str(HOME))
         if coordinating:
-            args = [BRIEF.format(group=group, board=BOARDS / (slug(group) + ".md"))]
+            args = [(TOP_BRIEF if group == TOP else BRIEF).format(group=group, board=BOARDS / (slug(group) + ".md"))]
     os.chdir(folder)
     # cmux's own `claude` adds the hooks that carry status and messages. It looks for the real one
     # on PATH, which only an interactive shell has set up in full.
@@ -684,11 +744,14 @@ def build():
 def role(every, chat):
     """What a chat in a coordinated group is told when it starts, or None. Claude rightly ignores
     another agent's messages unless it knows where they come from."""
+    if chat and chat is orchestrator(every):
+        return "You are the orchestrator in cmux, above the groups: their coordinators report to you. Your board is %s. Before you act on a message, read Orchestration in the cmux-sidebar skill." % (BOARDS / (TOP + ".md"))
     group = chat and chat["group"]
     if group not in coordinated():
         return None
     if slug(chat["title"]) == slug(group):
-        return "You coordinate the cmux group %s: its other chats report to you. Your board is %s. Before you act on a message, read Orchestration in the cmux-sidebar skill." % (group, BOARDS / (slug(group) + ".md"))
+        return ("You coordinate the cmux group %s: its other chats report to you. Your board is %s. Before you act on a message, read Orchestration in the cmux-sidebar skill." % (group, BOARDS / (slug(group) + ".md"))
+                + (" The orchestrator is above you: `cmux-sidebar tell` reaches it." if orchestrated() else ""))
     return ("This chat is in the cmux group %s, which has a coordinator, the chat `%s`. Read Orchestration in the cmux-sidebar skill, "
             "and tell the coordinator when you start, finish or get blocked on a task: cmux-sidebar tell \"...\"" % (group, slug(group)))
 
@@ -906,6 +969,7 @@ def doctor():
     say(last.exists() and last.read_text() == "cmux answers", "cmux answers launchd",
         'fine: chats\' hooks fill in. "automation": {"socketControlMode": "automation"} in cmux.json lets any program of yours drive cmux')
     say(bool(coordinated()), "groups with a coordinator: " + ", ".join(coordinated()), 'groups.json: "coordinator": true')
+    say(orchestrated(), "an orchestrator above them", 'optional: groups.json: "orchestrator": true')
 
 
 # ---- what may be published
@@ -1077,7 +1141,9 @@ def main():
     a.add_argument("workspace")
     a.add_argument("pairs", nargs="+")
     a = sub.add_parser("tell")
-    a.add_argument("--to", metavar="NAME")
+    whom = a.add_mutually_exclusive_group()
+    whom.add_argument("--to", metavar="NAME")
+    whom.add_argument("--coordinators", action="store_true")
     a.add_argument("text", nargs="+")
     for cmd in ("members", "ensure", "stale", "log"):
         a = sub.add_parser(cmd)
@@ -1154,7 +1220,7 @@ def orchestrate(o):
         sys.exit("cmux-sidebar: no chats are recorded here; run cmux-sidebar install --orchestrate")
     if o.cmd == "tell":
         text = " ".join(o.text)
-        return tell(sys.stdin.read().strip() if text == "-" else text, o.to)
+        return tell(sys.stdin.read().strip() if text == "-" else text, o.to, o.coordinators)
     if o.cmd == "close":
         return close(o.name)
     refresh()
@@ -1166,24 +1232,34 @@ def orchestrate(o):
         print("\n".join(path.read_text().splitlines()[-o.n:]) if path.exists() else "no messages yet")
     elif o.cmd == "who":
         me, group = here(every), chosen_group(None, every)
+        if group == TOP:
+            print("chat %s, the orchestrator" % label(me))
+            for g in coordinated():
+                lead = coordinator(every, g)
+                print("coordinator of %s: %s" % (g, label(lead) if lead else "not running"))
+            print("board: %s" % (BOARDS / (TOP + ".md")))
+            return
         lead = coordinator(every, group)
         print("chat %s, group %s" % (label(me), group))
         print("coordinator: %s" % ("this chat" if lead is me else label(lead) if lead else "not running (cmux-sidebar ensure)" if group in coordinated() else "none for this group"))
+        if orchestrated():
+            print("orchestrator: %s" % (label(orchestrator(every)) if orchestrator(every) else "not running (cmux-sidebar ensure)"))
         print("board: %s" % (BOARDS / (slug(group) + ".md")))
     elif o.cmd == "ensure":
         present = {g["name"] for g in groups()}
-        for group in [chosen_group(o.group, every)] if o.group else [g for g in coordinated() if g in present]:
-            if group not in coordinated():
+        for group in [chosen_group(o.group, every)] if o.group else [g for g in coordinated() if g in present] + [TOP] * orchestrated():
+            if group != TOP and group not in coordinated():
                 sys.exit('cmux-sidebar: %s has no coordinator (groups.json: "coordinator": true)' % group)
-            lead = coordinator(every, group)
+            lead = orchestrator(every) if group == TOP else coordinator(every, group)
             print("%s: %s" % (group, "already running" if lead else start_coordinator(group)))
     else:
         group, states, now = chosen_group(o.group, every), doing(every), time.time()
         listed = stale(every, states) if o.cmd == "stale" else [c for c in every.values() if not c["closed"]]
-        for c in sorted(listed, key=lambda c: c["active"]):
-            if c["group"] == group:
+        for c in sorted(listed, key=lambda c: ((c["group"] or "") if group == TOP else "", c["active"])):
+            if group == TOP or c["group"] == group:
                 print("%-8s  %-28s %-8s last written to %.1f h ago  %s%s" % (c["id"][:8], label(c), states[c["id"]], (now - c["active"]) / 3600,
-                                                                 c["dir"], "  (coordinator)" if coordinator(every, group) is c else ""))
+                                                                 c["dir"], ("  [%s]" % (c["group"] or "no group") if group == TOP else "")
+                                                                 + ("  (coordinator)" if coordinator(every, c["group"]) is c else "  (orchestrator)" if orchestrator(every) is c else "")))
 
 
 if __name__ == "__main__":

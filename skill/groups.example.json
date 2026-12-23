@@ -3,6 +3,7 @@
     { "name": "Website", "color": "Blue", "paths": ["~/code/website*"], "titles": ["website*"], "coordinator": true },
     { "name": "Docs", "color": "Purple", "paths": ["~/code/handbook"], "titles": ["docs*"] }
   ],
+  "orchestrator": true,
   "default": "repo",
   "private_words": ["Example Client", "example.internal"],
   "public_words": ["Website", "Docs"]

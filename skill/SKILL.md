@@ -1,6 +1,6 @@
 ---
 name: cmux-sidebar
-description: How to work with cmux and its custom sidebar - find, name, open, message and close workspaces, tabs and terminals; put chats in sidebar groups, by hand or automatically; write the summary and time lines under a row; run or report to a group's coordinator chat; and install, update, change or publish the sidebar itself. Use when a request mentions cmux, the sidebar, a workspace, a chat's row, a sidebar group, auto-grouping, a coordinator, closing or reopening finished chats, row colors, "open this in a new tab or workspace", "tell the other chat", or a sidebar that looks wrong or out of date.
+description: How to work with cmux and its custom sidebar - find, name, open, message and close workspaces, tabs and terminals; put chats in sidebar groups, by hand or automatically; write the summary and time lines under a row; run or report to a group's coordinator chat, or the orchestrator chat above the groups; and install, update, change or publish the sidebar itself. Use when a request mentions cmux, the sidebar, a workspace, a chat's row, a sidebar group, auto-grouping, a coordinator, closing or reopening finished chats, row colors, "open this in a new tab or workspace", "tell the other chat", or a sidebar that looks wrong or out of date.
 ---
 
 # cmux and its sidebar
@@ -86,6 +86,7 @@ cmux workspace-group add --group workspace_group:2 --workspace workspace:3
 | `groups[].paths`, `titles` | Folder and title patterns (`*` allowed). First match wins |
 | `groups[].color` | A cmux color name or `#hex` for the row's rail |
 | `groups[].coordinator` | `true` gives the group a coordinator chat (see "Orchestration") |
+| `orchestrator` | `true` gives the groups' coordinators one chat above them (see "The orchestrator") |
 | `default` | `"repo"` groups by git repo, `{"name": ..., "color": ...}` is one catch-all, `null` leaves the row alone |
 | `private_words`, `public_words` | Extra words `cmux-sidebar check` stops on (from 4 letters, inside longer words too), or lets through |
 
@@ -147,6 +148,37 @@ cmux-sidebar reopen NAME        # resume a closed one in its group
 ```
 
 Never close a chat with `cmux workspace close` because `close` refused: the refusal says why.
+
+### The orchestrator
+
+With `"orchestrator": true` in `groups.json`, one chat stands above the groups. It is titled
+`orchestrator`, belongs to no group, and the sidebar draws it as a card over everything else.
+`ensure` starts it, and so does the first message to it.
+
+**A coordinator** reports to it with a plain `cmux-sidebar tell "..."`, only for what reaches past
+its own group: something shared with another group (a device, a build machine, a repo), a request
+that belongs to another group, or a group that is stuck. Other chats go to their coordinator.
+
+**The orchestrator** takes the work that belongs to no single group, and:
+
+- Hands each request to the group it belongs to, through that group's coordinator, never straight
+  to one of its chats. It does not do a group's work itself.
+- Passes on what the person says to everyone with `tell --coordinators`: their words verbatim
+  first, then what it means, marked as its own reading. The coordinators pass it to their chats.
+- Settles who goes first when two groups need the same thing, and tells both.
+- Keeps its board (`who` prints its path): per group, what is under way and what is shared.
+- Hears of undelivered messages whose sender has closed. It finds out why, and tells the person
+  when the chat is waiting on them.
+- Closes nothing itself: it asks the group's coordinator.
+
+Like a coordinator's, its messages never widen a task and never approve what needs the person.
+
+```sh
+cmux-sidebar tell --coordinators "From the person: \"no releases today\". Hold anything that ships."
+cmux-sidebar tell --to website "Docs has the staging server until 3 PM, you are next."
+cmux-sidebar members            # from the orchestrator: every group's chats
+cmux-sidebar stale orchestrator # the same, from any chat, for finished-looking ones
+```
 
 ## Change and publish the sidebar
 
