@@ -128,6 +128,15 @@ const M = {
   filterTabCornerRadius: 4.5,
   filterMarginTop: 8,
   filterMarginBottom: 8,
+  // Personal: the search button beside the tabs, square at the bar's height, and
+  // the field it opens, whose close mark sits where the button was.
+  searchGap: 6,
+  searchSide: 26,
+  searchFontSize: 11,
+  searchCloseFontSize: 9,
+  searchLeading: 8,
+  searchRows: 8,
+  searchPanelGap: 4,
   unseenDotSize: 7,
   // Personal: note lines under the title (built-in status pill sizes).
   noteLineSpacing: 2,
@@ -1754,6 +1763,8 @@ function newGroupChat(group) {
 // `submit`, to the new run of this file, where nothing handles it.
 const PICKER_KEY = "p:";
 const PICKER_ROWS = 6;
+// The search over every chat (searchBar) is a picker too, with this for its group.
+const SEARCH = "search";
 let picker = null; // { groupId, seq, query, rows, all }
 let pickerSeq = 0;
 let fieldEnd = null; // the text the field ended with, not acted on yet
@@ -1780,23 +1791,55 @@ const closedChats = (g) => (widget("closed")?.[g?.name] ?? []).filter((c) => !is
 // The group's name as chat names start with it ("app-feature").
 const groupPrefix = (g) => (g?.name ?? "").toLowerCase().replace(/ /g, "-") + "-";
 
+// Where `q` is in a chat's name: 0 at its start (the group's prefix aside), 1 at
+// the start of a word, 2 inside one, -1 nowhere.
+function nameRank(g, name, q) {
+  const n = name.toLowerCase();
+  const at = n.indexOf(q);
+  if (at < 0) return -1;
+  const own = n.startsWith(groupPrefix(g)) ? n.slice(groupPrefix(g).length) : n;
+  return own.startsWith(q) ? 0 : (at === 0 || /[-. ]/.test(n[at - 1]) ? 1 : 2);
+}
+
+const closedItems = (g) => closedChats(g).map((c) => ({ name: c.n, ref: c.r, at: c.at, groupId: g.id }));
+const openItem = (w) => ({ name: w.title ?? "", wsId: w.id, groupId: w.group ?? null });
+const ranked = (items, rank) => items.map((c) => ({ ...c, rank: rank(c) }))
+  .filter((c) => c.rank >= 0).sort((a, b) => a.rank - b.rank);
+
 // What the panel lists: closed chats, or with a query every chat of the group
 // whose name contains it, those where it starts the name or a word first.
 function pickerMatches(g, query) {
   const q = query.trim().toLowerCase();
-  const closed = closedChats(g).map((c) => ({ name: c.n, ref: c.r, at: c.at }));
-  if (!q) return closed;
-  const open = membersOf(g.id).filter((w) => w.id !== g.anchorId).map((w) => ({ name: w.title ?? "", wsId: w.id }));
-  const rank = (name) => {
-    const n = name.toLowerCase();
-    const at = n.indexOf(q);
-    if (at < 0) return -1;
-    const own = n.startsWith(groupPrefix(g)) ? n.slice(groupPrefix(g).length) : n;
-    return own.startsWith(q) ? 0 : (at === 0 || /[-. ]/.test(n[at - 1]) ? 1 : 2);
-  };
-  return [...open, ...closed].map((c) => ({ ...c, rank: rank(c.name) }))
-    .filter((c) => c.rank >= 0).sort((a, b) => a.rank - b.rank);
+  if (!q) return closedItems(g);
+  const open = membersOf(g.id).filter((w) => w.id !== g.anchorId).map(openItem);
+  return ranked([...open, ...closedItems(g)], (c) => nameRank(g, c.name, q));
 }
+
+// What the search lists: every chat, open or closed and in a group or not, that
+// has each typed word in its name or its group's. Names come before groups, and
+// open chats before closed ones.
+function searchMatches(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const open = visibleWorkspaces().filter((w) => !isAnchor(w)).map(openItem);
+  const closed = (data.groups() ?? []).flatMap(closedItems);
+  return ranked([...open, ...closed], (c) => {
+    const g = groupById(c.groupId);
+    const inGroup = (word) => (g?.name ?? "").toLowerCase().includes(word);
+    const ranks = words.map((word) => {
+      const r = nameRank(g, c.name, word);
+      return r < 0 && inGroup(word) ? 3 : r;
+    });
+    return ranks.includes(-1) ? -1 : Math.max(...ranks);
+  });
+}
+
+// What the open field finds: its group's chats, or every chat.
+const matchesFor = (p) => {
+  if (p.groupId === SEARCH) return searchMatches(p.query);
+  const g = groupById(p.groupId);
+  return g ? pickerMatches(g, p.query) : [];
+};
 
 function plusTapped(g) {
   if (picker?.groupId === g.id) setPicker(null);
@@ -1804,11 +1847,12 @@ function plusTapped(g) {
   else setPicker({ groupId: g.id, query: "", rows: Math.min(PICKER_ROWS, closedChats(g).length), all: false });
 }
 
-function pickChat(g, chat) {
+function pickChat(chat) {
   setPicker(null);
   const w = chat.wsId && workspaceById(chat.wsId);
+  const g = groupById(chat.groupId);
   if (w) handleRowClick(w, null);
-  else if (chat.ref) resumeChat(g, chat.ref);
+  else if (chat.ref && g) resumeChat(g, chat.ref);
 }
 
 // Resumes a closed chat at the end of its group, the way newGroupChat starts one.
@@ -1833,9 +1877,8 @@ function settleField() {
   if (fieldEnd === null) return;
   const text = fieldEnd;
   fieldEnd = null;
-  const g = groupById(picker.groupId);
-  const first = g && text.trim() ? pickerMatches(g, text)[0] : null;
-  if (first) pickChat(g, first);
+  const first = text.trim() ? matchesFor({ ...picker, query: text })[0] : null;
+  if (first) pickChat(first);
   else setPicker(null);
 }
 
@@ -1887,7 +1930,7 @@ function shortAge(epoch) {
 function pickerField(groupId) {
   return ForEach({ items: () => [pickerIn(groupId)].filter(Boolean).map((p) => p.seq), key: String }, () =>
     HStack({ spacing: 0 }, [
-      Gap(M.pickerFieldGap),
+      Gap(groupId === SEARCH ? M.searchLeading : M.pickerFieldGap),
       Image("magnifyingglass").font(M.pickerSearchFontSize).weight("medium").color(C.secondary),
       Gap(M.pickerSearchGap),
       TextField(picker.query, {
@@ -1923,6 +1966,62 @@ function pickerRow(content, onTap, lit) {
   ]);
 }
 
+const itemKey = (c) => c?.wsId ?? c?.ref;
+
+// One chat: its name, the group's prefix in it dimmed, then "Open" or its age.
+// One whose name does not start with its group's has the group after it, in the search.
+function chatRow(item, lit, leading, withGroup = false) {
+  const g = () => groupById(item()?.groupId);
+  const prefixed = () => !!g() && (item()?.name ?? "").toLowerCase().startsWith(groupPrefix(g()));
+  const cut = () => (prefixed() ? groupPrefix(g()).length : 0);
+  const labelled = () => !!g() && !prefixed() && (item()?.name ?? "").toLowerCase() !== groupPrefix(g()).slice(0, -1);
+  return pickerRow([
+    Gap(leading),
+    If(prefixed, () => Text(() => (item()?.name ?? "").slice(0, cut()))
+      .font(M.pickerFontSize).color(C.secondary).lineLimit(1).fixedSize("horizontal")),
+    Text(() => (item()?.name ?? "").slice(cut()))
+      .font(M.pickerFontSize).weight("medium").color(C.pickerName).lineLimit(1).truncation("tail"),
+    // Below the name's priority, so the group is cut first where both do not fit.
+    // Straight in the stack: inside a Group or If, the wrapper's own priority wins.
+    withGroup && Text(() => (labelled() ? g().name : ""))
+      .font(M.pickerAgeFontSize).color(C.secondary).lineLimit(1).truncation("tail")
+      .paddingLeading(() => (labelled() ? M.pickerAgeGap : 0)).layoutPriority(0.5),
+    Spacer({ minLength: M.pickerAgeGap }),
+    item().wsId
+      ? HStack({ spacing: 0 }, [
+        Text("Open").font(M.pickerPillFontSize).weight("semibold").color(C.primary)
+          .lineLimit(1).fixedSize("horizontal").frame({ height: M.pickerPillHeight }),
+      ]).paddingHorizontal(M.pickerPillPaddingHorizontal)
+        .background(C.pickerPill).cornerRadius(M.pickerPillCornerRadius).layoutPriority(2)
+      : Text(() => shortAge(item()?.at ?? 0)).font(M.pickerAgeFontSize).color(C.secondary)
+        .lineLimit(1).fixedSize("horizontal").layoutPriority(2),
+    If(lit, () => Group([
+      Gap(M.pickerReturnGap),
+      Image("return").font(M.pickerReturnFontSize).weight("medium").color(C.secondary)
+        .frame({ width: M.pickerReturnFrame, height: M.pickerReturnFrame }),
+    ])),
+    Gap(M.pickerRowPaddingTrailing),
+  ].filter(Boolean), picked(() => pickChat(item())), lit);
+}
+
+function moreRow(label, leading) {
+  return pickerRow([
+    Gap(leading),
+    Text(label).font(M.pickerSmallFontSize).color(C.secondary).lineLimit(1),
+    Gap(M.pickerMoreGap),
+    Image("chevron.down").font(M.pickerMoreFontSize).weight("semibold").color(C.secondary),
+    Spacer({ minLength: 0 }),
+  ], () => setPicker({ ...picker, all: true }));
+}
+
+function noMatchRow(leading) {
+  return HStack({ spacing: 0 }, [
+    Gap(leading),
+    Text("No chats match").font(M.pickerSmallFontSize).color(C.secondary).lineLimit(1),
+    Spacer({ minLength: 0 }),
+  ]).frame({ maxWidth: "infinity", height: M.pickerRowHeight });
+}
+
 function pickerPanel(groupId) {
   const g = () => groupById(groupId);
   // The last open state, so the panel folds away with what it showed.
@@ -1936,7 +2035,6 @@ function pickerPanel(groupId) {
   };
   const hidden = () => matches().length - shown().length;
   const filtering = () => p().query.trim() !== "";
-  const keyOf = (c) => c?.wsId ?? c?.ref;
   // Filtering never makes the panel shorter than it opened.
   const lines = () => Math.max(p().rows, shown().length + (hidden() > 0 ? 1 : 0));
 
@@ -1949,55 +2047,16 @@ function pickerPanel(groupId) {
     Spacer({ minLength: 0 }),
   ], picked(() => { setPicker(null); newGroupChat(g()); }));
 
-  const chatRow = (item) => {
-    const lit = () => filtering() && keyOf(shown()[0]) === keyOf(item());
-    const prefixed = () => (item()?.name ?? "").toLowerCase().startsWith(groupPrefix(g()));
-    const cut = () => (prefixed() ? groupPrefix(g()).length : 0);
-    return pickerRow([
-      Gap(M.pickerTextLeading),
-      If(prefixed, () => Text(() => (item()?.name ?? "").slice(0, cut()))
-        .font(M.pickerFontSize).color(C.secondary).lineLimit(1).fixedSize("horizontal")),
-      Text(() => (item()?.name ?? "").slice(cut()))
-        .font(M.pickerFontSize).weight("medium").color(C.pickerName).lineLimit(1).truncation("tail"),
-      Spacer({ minLength: M.pickerAgeGap }),
-      item().wsId
-        ? HStack({ spacing: 0 }, [
-          Text("Open").font(M.pickerPillFontSize).weight("semibold").color(C.primary)
-            .lineLimit(1).fixedSize("horizontal").frame({ height: M.pickerPillHeight }),
-        ]).paddingHorizontal(M.pickerPillPaddingHorizontal)
-          .background(C.pickerPill).cornerRadius(M.pickerPillCornerRadius).layoutPriority(2)
-        : Text(() => shortAge(item()?.at ?? 0)).font(M.pickerAgeFontSize).color(C.secondary)
-          .lineLimit(1).fixedSize("horizontal").layoutPriority(2),
-      If(lit, () => Group([
-        Gap(M.pickerReturnGap),
-        Image("return").font(M.pickerReturnFontSize).weight("medium").color(C.secondary)
-          .frame({ width: M.pickerReturnFrame, height: M.pickerReturnFrame }),
-      ])),
-      Gap(M.pickerRowPaddingTrailing),
-    ], picked(() => pickChat(g(), item())), lit);
-  };
-
-  const more = () => pickerRow([
-    Gap(M.pickerTextLeading),
-    Text(() => hidden() + (filtering() ? " more" : " older")).font(M.pickerSmallFontSize).color(C.secondary).lineLimit(1),
-    Gap(M.pickerMoreGap),
-    Image("chevron.down").font(M.pickerMoreFontSize).weight("semibold").color(C.secondary),
-    Spacer({ minLength: 0 }),
-  ], () => setPicker({ ...picker, all: true }));
-
   return VStack({ spacing: 0 }, [
     newChat,
     HStack({ spacing: 0 }, [Rectangle().fill(C.pickerDivider).frame({ maxWidth: "infinity", height: 1 })])
       .paddingVertical(M.pickerDividerPaddingVertical)
       .paddingHorizontal(M.pickerDividerPaddingHorizontal),
     VStack({ spacing: 0 }, [
-      ForEach({ items: shown, key: keyOf }, chatRow),
-      If(() => hidden() > 0, more),
-      If(() => shown().length === 0, () => HStack({ spacing: 0 }, [
-        Gap(M.pickerTextLeading),
-        Text("No chats match").font(M.pickerSmallFontSize).color(C.secondary).lineLimit(1),
-        Spacer({ minLength: 0 }),
-      ]).frame({ maxWidth: "infinity", height: M.pickerRowHeight })),
+      ForEach({ items: shown, key: itemKey }, (item) =>
+        chatRow(item, () => filtering() && itemKey(shown()[0]) === itemKey(item()), M.pickerTextLeading)),
+      If(() => hidden() > 0, () => moreRow(() => hidden() + (filtering() ? " more" : " older"), M.pickerTextLeading)),
+      If(() => shown().length === 0, () => noMatchRow(M.pickerTextLeading)),
       Spacer({ minLength: 0 }),
     ]).frame(() => ({ maxWidth: "infinity", height: lines() * M.pickerRowHeight })),
   ])
@@ -2367,10 +2426,11 @@ function orchestratorRow() {
   });
 }
 
-// Personal: All and Active, as a segmented control at the top of the list. The
-// host wraps the whole sidebar in one scroll view and offers no sticky views, so
-// it scrolls with the rows.
+// Personal: All and Active, as a segmented control at the top of the list, with
+// the search button beside it. The host wraps the whole sidebar in one scroll view
+// and offers no sticky views, so the bar scrolls with the rows.
 function filterBar() {
+  const searching = () => !!pickerIn(SEARCH);
   const tab = (key, label) => {
     const on = () => filter() === key;
     return HStack({ spacing: 0 }, [
@@ -2387,15 +2447,62 @@ function filterBar() {
       .cornerRadius(M.filterTabCornerRadius)
       .onTap(() => chooseFilter(key));
   };
-  return VStack({ spacing: 0 }, [
+  const button = (symbol, size) => HStack({ spacing: 0 }, [
+    Image(symbol).font(size).weight("semibold").color(C.secondary)
+      .frame({ width: M.searchSide, height: M.searchSide }),
+  ]).cornerRadius(M.filterCornerRadius);
+  const tabs = () => HStack({ spacing: M.searchGap }, [
     HStack({ spacing: 0 }, [tab("all", "All"), tab("active", "Active")])
       .padding(M.filterPadding)
       .background(C.filterTrack)
       .cornerRadius(M.filterCornerRadius)
       .frame({ maxWidth: "infinity" }),
+    button("magnifyingglass", M.searchFontSize)
+      .background(C.filterTrack).hoverBackground(C.filterTab)
+      .onTap(() => setPicker({ groupId: SEARCH, query: "", rows: 0, all: false })),
+  ]).frame({ maxWidth: "infinity" });
+  const field = () => HStack({ spacing: 0 }, [
+    pickerField(SEARCH),
+    button("xmark", M.searchCloseFontSize).onTap(() => setPicker(null)),
+  ]).background(C.filterTrack).cornerRadius(M.filterCornerRadius).frame({ maxWidth: "infinity" });
+  return VStack({ spacing: 0 }, [
+    If(() => !searching(), tabs),
+    If(searching, field),
+    If(() => searching() && pickerIn(SEARCH).query.trim() !== "", () =>
+      VStack({ spacing: 0 }, [searchPanel()]).paddingTop(M.searchPanelGap).frame({ maxWidth: "infinity" })),
   ])
     .paddingTop(M.filterMarginTop)
     .paddingBottom(M.filterMarginBottom)
+    .frame({ maxWidth: "infinity" });
+}
+
+// The search's results, under its field and above the groups, which stay as they are.
+function searchPanel() {
+  let last = picker;
+  const p = () => (last = pickerIn(SEARCH) ?? last);
+  const matches = () => searchMatches(p().query);
+  const shown = () => {
+    const all = matches();
+    return p().all || all.length <= M.searchRows ? all : all.slice(0, M.searchRows - 1);
+  };
+  const hidden = () => matches().length - shown().length;
+  // As tall as its longest list so far, so the groups below stay put while typing.
+  let most = 1;
+  const lines = () => (most = Math.max(most, shown().length + (hidden() > 0 ? 1 : 0)));
+  return VStack({ spacing: 0 }, [
+    VStack({ spacing: 0 }, [
+      ForEach({ items: shown, key: itemKey }, (item) =>
+        chatRow(item, () => itemKey(shown()[0]) === itemKey(item()), M.searchLeading, true)),
+      If(() => hidden() > 0, () => moreRow(() => hidden() + " more", M.searchLeading)),
+      If(() => shown().length === 0, () => noMatchRow(M.searchLeading)),
+      Spacer({ minLength: 0 }),
+    ]).frame(() => ({ maxWidth: "infinity", height: lines() * M.pickerRowHeight })),
+  ])
+    .padding(M.filterPadding)
+    .cornerRadius(M.filterCornerRadius)
+    // The same fill on hover: it is there to track the pointer (pickerRow's `lit`).
+    .background(C.filterTrack)
+    .hoverBackground(C.filterTrack)
     .frame({ maxWidth: "infinity" });
 }
 

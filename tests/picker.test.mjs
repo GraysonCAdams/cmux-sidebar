@@ -1,4 +1,4 @@
-// The new-chat picker, run as cmux runs it: sidebar.js on cmux's own runtime
+// The new-chat picker and the search, run as cmux runs them: sidebar.js on cmux's own runtime
 // prelude, with the host's side of the bridge stubbed. `click`, `press` and
 // `blur` deliver events in the order the host does (JSSidebarEngine.eventSink
 // and SceneTextFieldView in cmux 0.65.2).
@@ -497,4 +497,126 @@ test("a resumed chat still listed two minutes later can be resumed again", async
   h.data({ clock: { epoch: NOW + 121 } });
   h.click(h.plus());
   assert.ok(h.row("app-login"));
+});
+
+// --- the search over every chat
+const magnifier = (h) => h.walk().find((n) => n.props.tappable && n.type === "hstack"
+  && h.walk(n.id).some((c) => c.props.systemName === "magnifyingglass"));
+const SITE = { n: "site-login", r: "site-0.1700000000", at: NOW - DAY };
+const search = ({ state = STATE(), ...options } = {}) => {
+  const h = new Host({ state: { ...state, closed: { ...state.closed, Site: [SITE] } }, ...options });
+  h.click(magnifier(h));
+  return h;
+};
+const RESULT = /Open$|Yesterday$|more$/;
+const found = (h) => h.walk().filter((n) => n.props.tappable && n.props.hoverBackground).map((n) => h.text(n)).filter((t) => RESULT.test(t));
+const result = (h, label) => h.walk().find((n) => n.props.tappable && n.props.hoverBackground && RESULT.test(h.text(n)) && h.text(n).startsWith(label));
+const groupKeys = (h) => h.keys().filter((k) => !k.startsWith("p:"));
+
+test("the search button swaps the tabs for a focused field and shows nothing until text", () => {
+  const h = search();
+  assert.ok(h.focused);
+  assert.equal(h.nodes.get(h.focused.id).props.placeholder, "Find a chat");
+  assert.equal(h.tappable("Active"), undefined);
+  assert.deepEqual(found(h), []);
+  h.press("Escape");
+  assert.ok(h.tappable("Active"));
+  assert.ok(magnifier(h));
+});
+
+test("it finds open and closed chats of every group, and leaves the list alone", () => {
+  const h = new Host();
+  const before = h.keys();
+  h.click(magnifier(h));
+  h.type("s");
+  assert.deepEqual(h.keys(), before);
+  const g = search();
+  g.type("login");
+  assert.deepEqual(found(g), ["app-loginYesterday", "site-loginYesterday"]);
+  g.type("site");
+  assert.deepEqual(found(g), ["site-pagesOpen", "site-loginYesterday"]);
+});
+
+test("every word counts, in the name or the group's", () => {
+  const h = search();
+  h.type("log  SITE");
+  assert.deepEqual(found(h), ["site-loginYesterday"]);
+  h.type("log nowhere");
+  assert.deepEqual(found(h), []);
+  assert.match(h.text(h.nodes.get(h.root)), /No chats match/);
+});
+
+test("a chat not named after its group is found by the group, which it shows", () => {
+  const h = search();
+  h.data({ workspaces: [{ id: "a2", title: "Site", group: "g2" }, { id: "w-x", title: "notes", group: "g2" }, { id: "w-y", title: "loose site" }] });
+  h.type("site");
+  assert.deepEqual(found(h), ["loose siteOpen", "site-loginYesterday", "notesSiteOpen"]);
+});
+
+for (const [how, end] of [["Return", (h) => h.press("Return")], ["focus loss", (h) => h.blur()]]) {
+  test(`${how} in the search picks the first match once, in its own group`, async () => {
+    const h = search();
+    h.type("site log");
+    end(h);
+    await settle();
+    h.data({ clock: { epoch: NOW + 1 } });
+    await settle();
+    assert.deepEqual(h.took(), ["workspace.create:/bin/group-chat --resume 'site-0.1700000000' 'Site'"]);
+    assert.ok(h.tappable("Active"));
+  });
+  test(`${how} in the search with no text or no match only closes`, async () => {
+    for (const typed of ["", "zzz"]) {
+      const h = search();
+      if (typed) h.type(typed);
+      end(h);
+      await settle();
+      assert.deepEqual(h.took(), []);
+      assert.ok(h.tappable("Active"));
+    }
+  });
+}
+
+test("a click on a result, the close mark or a chat row does only that", async () => {
+  let h = search();
+  h.type("log"); // the second match, not the lit one
+  h.click(result(h, "site-login"));
+  await settle();
+  assert.deepEqual(h.took(), ["workspace.create:/bin/group-chat --resume 'site-0.1700000000' 'Site'"]);
+  h = search();
+  h.type("log");
+  h.click(h.walk().find((n) => n.props.tappable && n.type === "hstack" && h.walk(n.id).some((c) => c.props.systemName === "xmark")
+    && !h.walk(n.id).some((c) => c.type === "text")));
+  await settle();
+  assert.deepEqual(h.took(), []);
+  assert.ok(h.tappable("Active"));
+  h = search();
+  h.type("log");
+  h.click(h.list() && h.walk(h.list().id).find((n) => n.props.tappable && h.text(n).startsWith("site-pages")));
+  await settle();
+  assert.deepEqual(h.took(), ["workspace.select:w-three"]);
+});
+
+test("the search lists eight lines, more unfolds the rest, and it never gets shorter while typing", () => {
+  const h = search();
+  h.type("a");
+  assert.equal(found(h).length, 8);
+  assert.match(found(h).at(-1), /^\d+ more$/);
+  const tall = () => Math.max(...h.walk().filter((n) => n.type === "vstack" && n.props.height).map((n) => n.props.height));
+  assert.equal(tall(), 8 * 24);
+  h.type("app-sy");
+  assert.deepEqual(found(h), ["app-syncYesterday"]);
+  assert.equal(tall(), 8 * 24);
+  h.type("a");
+  h.click(result(h, found(h).at(-1)));
+  assert.ok(found(h).length > 8);
+  assert.equal(h.focused?.text, "a");
+});
+
+test("the search and a group's picker replace each other", () => {
+  const h = search();
+  h.click(h.plus());
+  assert.deepEqual([!!h.panel(), !!h.tappable("Active")], [true, true]);
+  h.click(magnifier(h));
+  assert.deepEqual([!!h.panel(), !!h.tappable("Active")], [false, false]);
+  assert.ok(groupKeys(h).includes("h:g1"));
 });
