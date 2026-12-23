@@ -2180,9 +2180,9 @@ function usageHead(agent, name, pct, hot) {
 // The tile that takes new work (the build's balance `takes`: the side that
 // is not short, or the one that runs out later when both are) gets a faint
 // wash and edge in its brand color.
-function takesWash(agent) {
+function takesWash(agent, takes) {
   const c = AGENT_COLORS[agent];
-  return widget("balance")?.takes === agent ? { fill: c + "0F", edge: c + "40" } : null;
+  return takes === agent ? { fill: c + "0F", edge: c + "40" } : null;
 }
 
 // Claude over all the accounts that count (claude-swap still fetches their
@@ -2212,7 +2212,7 @@ function claudeTile(a) {
     HStack({ spacing: 0 }, [Gap(indent), usageBar(a.combinedPct, AGENT_COLORS.claude, M.usageBarHeight)]),
     fable,
     usageLine([active, refill], M.usageDetailFontSize, indent),
-  ], takesWash("claude")).help("Active account " + a.label);
+  ], takesWash("claude", a.takes)).help("Active account " + a.label);
 }
 
 // Codex's weekly percent and bar, then its reset and, at its 24-hour pace
@@ -2227,40 +2227,41 @@ function codexTile(c) {
     usageHead("codex", "Codex", c.weeklyPct, c.hot),
     HStack({ spacing: 0 }, [Gap(M.usageIndent), usageBar(c.weeklyPct, c.hot ? C.error : AGENT_COLORS.codex, M.usageBarHeight)]),
     usageLine([c.reset ? { text: "Resets " + c.reset } : null, ...(alone ?? [])], M.usageDetailFontSize, M.usageIndent),
-  ], takesWash("codex"));
+  ], takesWash("codex", c.takes));
 }
-
-// What the band draws. A change to any of it rebuilds the band, and only that.
-const BAND_KEYS = ["fullScreen", "forecast", "account", "codex", "balance", "vaults"];
-const bandState = computed(() => JSON.stringify(BAND_KEYS.map(widget)));
 
 // A band above the rows: the forecast, Claude and Codex tiles, then a gap and
 // one line per gated vault. It clears the titlebar buttons, or sits near the
 // top in full screen (`fullScreen`, which cmux-fullscreen records and the
-// build passes on, since a sidebar cannot see window state). The host wraps every JS sidebar in one scroll
-// view, so the band scrolls with the list; it stays in view while the list
-// fits.
+// build passes on, since a sidebar cannot see window state). The host wraps
+// every JS sidebar in one scroll view, so the band scrolls with the list; it
+// stays in view while the list fits.
+// The bars are many small nodes, so each tile and line is keyed by what it
+// draws: a change rebuilds that one and leaves the rest of the band.
+const drawnAs = (read, build) => ForEach({ items: read, key: (v) => JSON.stringify(v) }, (v) => build(v()));
+// The balance only tints an agent's tile, so its other fields stay out of the key.
+const agentUsage = (key) => (widget(key) ? [{ ...widget(key), takes: widget("balance")?.takes }] : []);
+// A vault with no unlock gate ("open") never changes, so it gets no line.
+const gatedVaults = () => (widget("vaults") ?? []).filter((v) => v.state !== "open");
+const hasTiles = () => !!(widget("forecast") || widget("account") || widget("codex"));
+
 function widgetBand() {
-  const s = Object.fromEntries(BAND_KEYS.map((key) => [key, widget(key)]));
-  const tiles = [
-    s?.forecast ? forecastTile(s.forecast) : null,
-    s?.account ? claudeTile(s.account) : null,
-    s?.codex ? codexTile(s.codex) : null,
-  ].filter(Boolean);
-  // A vault with no unlock gate ("open") never changes, so it gets no line.
-  const vaults = (s?.vaults ?? []).filter((v) => v.state !== "open").map(vaultWidget);
-  if (tiles.length === 0 && vaults.length === 0) return null;
-  return VStack({ spacing: M.widgetSectionSpacing }, [
-    tiles.length === 0 ? null : VStack({ spacing: M.usageTileSpacing }, tiles),
-    vaults.length === 0 ? null : VStack({ spacing: M.widgetLineSpacing }, vaults)
-      .paddingLeading(M.rowPaddingLeading)
-      .paddingTrailing(M.rowPaddingTrailing),
-  ].filter(Boolean))
-    .paddingTop(s?.fullScreen
-      ? M.rowPaddingVertical - M.hostTitlebarInset - M.listTopCorrection
-      : M.widgetPaddingTop)
-    .paddingBottom(M.widgetPaddingBottom)
-    .frame({ maxWidth: "infinity" });
+  return ForEach({ items: () => (hasTiles() || gatedVaults().length > 0 ? [!!widget("fullScreen")] : []), key: String }, (fullScreen) =>
+    VStack({ spacing: M.widgetSectionSpacing }, [
+      If(hasTiles, () => VStack({ spacing: M.usageTileSpacing }, [
+        drawnAs(() => (widget("forecast") ? [widget("forecast")] : []), forecastTile),
+        drawnAs(() => agentUsage("account"), claudeTile),
+        drawnAs(() => agentUsage("codex"), codexTile),
+      ])),
+      If(() => gatedVaults().length > 0, () => VStack({ spacing: M.widgetLineSpacing }, [drawnAs(gatedVaults, vaultWidget)])
+        .paddingLeading(M.rowPaddingLeading)
+        .paddingTrailing(M.rowPaddingTrailing)),
+    ])
+      .paddingTop(fullScreen()
+        ? M.rowPaddingVertical - M.hostTitlebarInset - M.listTopCorrection
+        : M.widgetPaddingTop)
+      .paddingBottom(M.widgetPaddingBottom)
+      .frame({ maxWidth: "infinity" }));
 }
 
 // The scheduler publishes its count independently of chat unread state.
@@ -2401,7 +2402,7 @@ function filterBar() {
 // --- root -------------------------------------------------------------------------------
 sidebar(() =>
   VStack({ spacing: 0 }, [
-    ForEach({ items: () => [bandState()], key: (state) => state }, widgetBand),
+    widgetBand(),
     orchestratorRow(),
     filterBar(),
     closeConfirmBar(),

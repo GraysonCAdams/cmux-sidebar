@@ -406,13 +406,15 @@ function carry(h, on, text, ws = DATA.workspaces) {
   h.data({ groups: DATA.groups, workspaces: ws.map((w) => (w.id === on ? { ...w, progress: { value: 0, label: text } } : w)) });
 }
 const shown = (h) => h.walk().filter((n) => n.type === "text").map((n) => n.props.text);
-const codex = (weeklyPct) => ({ codex: { weeklyPct, hot: false, trend: null } });
+const codex = (weeklyPct) => ({ codex: { weeklyPct, hot: false, trend: null }, account: { label: "a", weeklyPct: 20, combinedPct: 30 } });
 
 test("a live change redraws what reads it and leaves the other nodes alone", () => {
   const h = new Host({ state: { ...STATE(), ...codex(41), at: NOW } });
   carry(h, "a1", label(NOW, { ...STATE(), ...codex(41) }));
   const row = h.tappable("app-tracing").id;
   assert.ok(shown(h).includes("41%"));
+  const node = () => h.walk().find((n) => n.type === "text" && n.props.text === "Claude");
+  const claude = node().id;
   let ops = 0;
   const apply = h.apply.bind(h);
   h.apply = (op) => { ops += 1; apply(op); };
@@ -420,6 +422,7 @@ test("a live change redraws what reads it and leaves the other nodes alone", () 
   assert.ok(shown(h).includes("42%") && !shown(h).includes("41%"));
   assert.ok(shown(h).includes("app-tracing (3)"));
   assert.equal(h.tappable("app-tracing").id, row);
+  assert.equal(node().id, claude);
   const changed = ops;
   ops = 0;
   carry(h, "a1", label(NOW + 120, { ...STATE(), ...codex(42), tabs: { "w-one": 3 } }));
