@@ -4,6 +4,7 @@
 <img src="pictures/sidebar.png" width="278" alt="The sidebar: three groups, a selected chat, one at work, one waiting on an answer and two dimmed ones">
 <img src="pictures/picker.png" width="278" alt="The new-chat picker open under a group">
 <img src="pictures/picker-filter.png" width="278" alt="The picker filtering chats by a typed word">
+<img src="pictures/search.png" width="278" alt="The search listing open and closed chats of three groups">
 </p>
 
 The names in these pictures are made up. To use it on your Mac, see [Install on any Mac](#install-on-any-mac).
