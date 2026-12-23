@@ -25,7 +25,8 @@ Coordinators report to it, and GROUP can be `orchestrator`: every group at once.
 
 Run by other programs, not by hand:
   hook                                     Claude Code's hooks, event on stdin
-  build                                    launchd: writes the chats' state into the installed sidebar
+  build                                    launchd: gives the installed sidebar the chats' state
+  publish NAME                             the same for another tool's state, JSON on stdin
   chat, dismiss, filter, row-close         the sidebar's +, row click, tabs and row x
   pre-push                                 git, before a push from this clone
 
@@ -719,9 +720,64 @@ def widget_state(every, states):
         "closed": closed}
 
 
+def carry(payload, at):
+    """Puts the state in the progress label of a group's header workspace, which reaches the sidebar
+    as live data. False when cmux does not answer or no header is free: headers can hold notes, so
+    only an empty label or an earlier state is replaced."""
+    listed = cmux_json("workspace-group", "list", "--json", "--id-format", "both") or {}
+    last = read_json(STATE / "carrier.json", None)
+    headers = sorted({g["anchor_workspace_id"] for g in listed.get("groups", []) if g.get("anchor_workspace_id")}, key=lambda h: (h != last, h))
+    for header in headers:
+        lines = cmux("sidebar-state", "--workspace", header).stdout.splitlines()
+        held = next((l for l in lines if l.startswith("progress=")), "")
+        m = re.fullmatch(r"progress=(?:none|[\d.]+ state:\d+:(.*))", held)
+        if m is None:
+            continue
+        if m[1] != payload and cmux("set-progress", "0", "--label", "state:%d:%s" % (at, payload), "--workspace", header).returncode != 0:
+            continue
+        if header != last:
+            write(STATE / "carrier.json", json.dumps(header))
+        return True
+    return False
+
+
+def uncarry():
+    header = read_json(STATE / "carrier.json", None)
+    if header and "progress=0.00 state:" in cmux("sidebar-state", "--workspace", header).stdout:
+        cmux("clear-progress", "--workspace", header)
+    (STATE / "carrier.json").unlink(missing_ok=True)
+
+
+def publish(name, state):
+    """Hands the state to the installed sidebar. cmux builds the whole sidebar again when its file
+    changes, which freezes it for most of a second, so the file is written only when sidebar.js
+    changed, or when the state cannot travel as live data (`carry`). `at` lets the sidebar tell
+    which of the two is later."""
+    now = int(time.time())
+    source = (REPO / "sidebar.js").read_text()
+    if len(MARKER.findall(source)) != 1:
+        sys.exit("cmux-sidebar: sidebar.js has no @widget-state line")
+    # A label is one line in quotes on cmux's socket; the rest stays as it is, to keep it short.
+    payload = re.sub(r'[%"\\\x00-\x20]', lambda m: "%%%02X" % ord(m[0]), json.dumps(state, separators=(",", ":")))
+    live = carry(payload, now)
+    target = sidebar_file(name)
+    current = target.read_text() if target.exists() else ""
+    if plain(current) == source and (live or dict(state, at=0) == dict(written_state(current), at=0)):
+        return
+    text = json.dumps(dict(state, at=now), separators=(",", ":"))
+    write(target, MARKER.sub(lambda _: "const WIDGET_STATE = %s; // @widget-state" % text, source))
+    print("%s wrote %s" % (time.strftime("%F %T"), target))
+
+
+def written_state(text):
+    try:
+        return json.loads(MARKER.search(text)[0][len("const WIDGET_STATE = "):-len("; // @widget-state")]) or {}
+    except (TypeError, ValueError):
+        return {}
+
+
 def build():
-    """Writes the installed sidebar with the current state in its @widget-state line. cmux reloads
-    the file when it changes, so it is written only then."""
+    """Works out what the sidebar draws besides cmux's own data, and publishes it."""
     if not INSTALLED.exists():
         sys.exit("cmux-sidebar: nothing to build; run cmux-sidebar install --orchestrate")
     answered = refresh()
@@ -729,14 +785,7 @@ def build():
     if answered:
         report_held()
     every = chats()
-    state = json.dumps(widget_state(every, doing(every)), separators=(",", ":"))
-    text, n = MARKER.subn(lambda _: "const WIDGET_STATE = %s; // @widget-state" % state, (REPO / "sidebar.js").read_text())
-    if n != 1:
-        sys.exit("cmux-sidebar: sidebar.js has no @widget-state line")
-    target = sidebar_file(INSTALLED.read_text())
-    if not target.exists() or target.read_text() != text:
-        write(target, text)
-        print("%s wrote %s" % (time.strftime("%F %T"), target))
+    publish(INSTALLED.read_text(), widget_state(every, doing(every)))
 
 
 # ---- hooks
@@ -925,6 +974,7 @@ def uninstall(name):
         AGENT.unlink()
         print("removed  %s" % AGENT)
     remove_hooks()
+    uncarry()
     target = sidebar_file(name)
     if target.exists() and "// @widget-state" in target.read_text():
         if INSTALLED.exists() or plain(target.read_text()) == target.read_text():
@@ -1131,6 +1181,7 @@ def main():
         sub.add_parser(cmd).add_argument("--name", default="custom")
     for cmd in ("doctor", "hook", "build", "who"):
         sub.add_parser(cmd)
+    sub.add_parser("publish").add_argument("name")
     a = sub.add_parser("group")
     a.add_argument("workspace", nargs="?", default=os.environ.get("CMUX_WORKSPACE_ID"))
     a.add_argument("--title")
@@ -1177,6 +1228,8 @@ def main():
         hook()
     elif o.cmd == "build":
         build()
+    elif o.cmd == "publish":
+        publish(o.name, json.load(sys.stdin))
     elif o.cmd == "group":
         if not o.workspace:
             sys.exit("cmux-sidebar: not in a cmux terminal, so name a workspace")

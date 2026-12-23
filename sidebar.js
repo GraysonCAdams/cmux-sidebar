@@ -348,35 +348,40 @@ function railColor(hex) {
 // --- optimistic UI ------------------------------------------------------------------
 // Each user action flips local state in the same frame; the cmux command runs
 // behind it and the data context (refreshed about once a second) reconciles.
-// Every override clears itself once the data agrees.
-let selectOverride = null;
+// Every override clears itself once the data agrees, or after a while when it
+// never does: cmux refused the command, or a later change overtook it.
+const OVERRIDE_SECONDS = 5;
+const CLOSE_SECONDS = 30; // cmux-sidebar-close gives the chat 15 s to exit
+const lapsed = (o, seconds = OVERRIDE_SECONDS) => nowEpoch() - o.at > seconds;
+
+let selectOverride = null; // { id, at }
 const [selectTick, setSelectTick] = signal(0);
 
 function isSelected(w) {
   selectTick();
   if (!w) return false;
   if (selectOverride) {
-    if (data.selectedId() === selectOverride) selectOverride = null;
-    else return w.id === selectOverride;
+    if (data.selectedId() === selectOverride.id || lapsed(selectOverride)) selectOverride = null;
+    else return w.id === selectOverride.id;
   }
   return !!w.selected;
 }
 
 function selectWorkspace(id) {
   if (!id) return;
-  selectOverride = id;
+  selectOverride = { id, at: nowEpoch() };
   setSelectTick(selectTick() + 1);
   cmux("workspace.select", { workspace_id: id });
 }
 
-const closedOverride = new Set();
+const closedOverride = new Map(); // workspace id -> { at }
 const [closeTick, setCloseTick] = signal(0);
 
-let orderOverride = null;
+let orderOverride = null; // { ids, at }
 const [orderTick, setOrderTick] = signal(0);
 
 function setOrderOverride(ids) {
-  orderOverride = ids;
+  orderOverride = { ids, at: nowEpoch() };
   setOrderTick(orderTick() + 1);
 }
 
@@ -384,17 +389,17 @@ function visibleWorkspaces() {
   closeTick();
   orderTick();
   let ws = (data.workspaces() ?? []).filter((w) => !HIDDEN_TITLES.includes(w.title));
-  for (const id of Array.from(closedOverride)) {
-    if (!ws.some((w) => w.id === id)) closedOverride.delete(id);
+  for (const [id, o] of Array.from(closedOverride)) {
+    if (!ws.some((w) => w.id === id) || lapsed(o, CLOSE_SECONDS)) closedOverride.delete(id);
   }
   ws = ws.filter((w) => !closedOverride.has(w.id));
   if (orderOverride) {
     const actual = ws.map((w) => w.id).join(",");
-    const wanted = orderOverride.filter((id) => ws.some((w) => w.id === id)).join(",");
-    if (actual === wanted) {
+    const wanted = orderOverride.ids.filter((id) => ws.some((w) => w.id === id)).join(",");
+    if (actual === wanted || lapsed(orderOverride)) {
       orderOverride = null;
     } else {
-      const rank = new Map(orderOverride.map((id, i) => [id, i]));
+      const rank = new Map(orderOverride.ids.map((id, i) => [id, i]));
       ws = [...ws].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
     }
   }
@@ -404,10 +409,10 @@ function visibleWorkspaces() {
 // The row's x and the "Close Workspace(s)" menu item are explicit closes, so
 // they pass force: without it cmux refuses any workspace with a running
 // process ("confirmation_required"), which is every dtach chat tab, and the row
-// hidden here came back at the next reload of this file. For a dtach chat a
+// hidden here would come back. For a dtach chat a
 // close only detaches the viewer; the chat keeps running.
 function closeWorkspace(id) {
-  closedOverride.add(id);
+  closedOverride.set(id, { at: nowEpoch() });
   setCloseTick(closeTick() + 1);
   cmux("workspace.close", { workspace_id: id, force: true });
 }
@@ -418,12 +423,12 @@ function closeWorkspace(id) {
 // /exit into the dtach chat (SIGTERM after 15 s), force-closes the workspace and
 // then itself. Run from the repo directly (no widget state), it closes only.
 function endAndClose(id) {
-  if (!WIDGET_STATE?.close) { closeWorkspace(id); return; }
-  closedOverride.add(id);
+  if (!widget("close")) { closeWorkspace(id); return; }
+  closedOverride.set(id, { at: nowEpoch() });
   setCloseTick(closeTick() + 1);
   cmux("workspace.create", {
     title: HIDDEN_TITLES[2],
-    initial_command: WIDGET_STATE.close + " " + id,
+    initial_command: widget("close") + " " + id,
     focus: false,
   });
 }
@@ -514,25 +519,25 @@ function closeConfirmBar() {
     .frame({ maxWidth: "infinity" }));
 }
 
-const titleOverride = new Map();
+const titleOverride = new Map(); // workspace id -> { title, at }
 const [titleTick, setTitleTick] = signal(0);
 
 function displayTitle(w) {
   titleTick();
   if (!w) return "";
   if (titleOverride.has(w.id)) {
-    const t = titleOverride.get(w.id);
-    if (w.title === t) titleOverride.delete(w.id);
-    else return t + tabSuffix(w);
+    const o = titleOverride.get(w.id);
+    if (w.title === o.title || lapsed(o)) titleOverride.delete(w.id);
+    else return o.title + tabSuffix(w);
   }
   return w.title + tabSuffix(w);
 }
 
 // Personal: " (n)" after the name when the workspace holds two or more chat
 // tabs, so a second tab is never hidden behind the selected one. The count
-// comes from cmux-sidebar-build (WIDGET_STATE.tabs, by workspace id).
+// comes from the widget state (`tabs`, by workspace id).
 function tabSuffix(w) {
-  const n = WIDGET_STATE?.tabs?.[w.id] ?? 0;
+  const n = widget("tabs")?.[w.id] ?? 0;
   return n >= 2 ? " (" + n + ")" : "";
 }
 
@@ -540,23 +545,23 @@ function tabSuffix(w) {
 // the keyed list remounts it as an editor; Return commits, Escape cancels.
 const [editing, setEditing] = signal(null); // { id, field: "title"|"description"|"group" }
 
-const collapseOverride = new Map();
+const collapseOverride = new Map(); // group id -> { collapsed, at }
 const [collapseTick, setCollapseTick] = signal(0);
 
 function isCollapsed(g) {
   collapseTick();
   if (!g) return false;
   if (collapseOverride.has(g.id)) {
-    const v = collapseOverride.get(g.id);
-    if (v === g.collapsed) collapseOverride.delete(g.id);
-    else return v;
+    const o = collapseOverride.get(g.id);
+    if (o.collapsed === g.collapsed || lapsed(o)) collapseOverride.delete(g.id);
+    else return o.collapsed;
   }
   return !!g.collapsed;
 }
 
 function toggleCollapse(g) {
   const next = !isCollapsed(g);
-  collapseOverride.set(g.id, next);
+  collapseOverride.set(g.id, { collapsed: next, at: nowEpoch() });
   setCollapseTick(collapseTick() + 1);
   cmux(next ? "workspace.group.collapse" : "workspace.group.expand", { group_id: g.id });
 }
@@ -567,23 +572,23 @@ function toggleCollapse(g) {
 // `recent`, rows with a chat at work or active in the last 10 minutes. A build
 // can be a minute old, so cmux's live state is read first.
 const live = (w) => (w?.agents ?? []).some((a) => a.status === "working" || a.status === "needs_input");
-const dueSince = (w) => (w && !live(w) && !decisionsOf(w) ? WIDGET_STATE?.due?.[w.id] ?? 0 : 0);
+const dueSince = (w) => (w && !live(w) && !decisionsOf(w) ? widget("due")?.[w.id] ?? 0 : 0);
 // Active: at work, active in the last 10 minutes, or waiting on Grayson for an
 // answer (the bell) or a decision (an open pin).
-const isActiveChat = (w) => live(w) || decisionsOf(w) > 0 || (WIDGET_STATE?.recent ?? []).includes(w?.id);
+const isActiveChat = (w) => live(w) || decisionsOf(w) > 0 || (widget("recent") ?? []).includes(w?.id);
 
-// A tap this load, else the saved choice in WIDGET_STATE: a reload of this file
-// starts every signal over. WIDGET_STATE is declared below, so it is read late.
+// A tap this load, else the saved choice in the widget state: a reload of this
+// file starts every signal over.
 const [tappedFilter, setFilter] = signal(null);
-const filter = () => tappedFilter() ?? (WIDGET_STATE?.filter === "active" ? "active" : "all");
+const filter = () => tappedFilter() ?? (widget("filter") === "active" ? "active" : "all");
 // A coordinator is listed with any active chat of its group, idle or not.
 const listed = (w) => filter() === "all" || isActiveChat(w) || (isCoordinatorRow(w) && membersOf(w.group).some(isActiveChat));
 
 function chooseFilter(next) {
   if (filter() === next) return;
   setFilter(next);
-  if (WIDGET_STATE?.filterCmd) {
-    cmux("workspace.create", { title: FILTER_TITLE, initial_command: WIDGET_STATE.filterCmd + " " + next, focus: false });
+  if (widget("filterCmd")) {
+    cmux("workspace.create", { title: FILTER_TITLE, initial_command: widget("filterCmd") + " " + next, focus: false });
   }
 }
 
@@ -594,7 +599,7 @@ const membersOf = (id) => visibleWorkspaces().filter((w) => w.group === id);
 // The anchor workspace IS the group header; it has no row of its own.
 // A group's coordinator chat (AGENTS.md "Group coordinators") leads its group:
 // its rows come first, in their own order, then the rest in theirs.
-const isCoordinatorRow = (w) => !!w && (WIDGET_STATE?.coordinators ?? []).includes(w.id);
+const isCoordinatorRow = (w) => !!w && (widget("coordinators") ?? []).includes(w.id);
 // Its name is followed by a teal wand, the orchestrator's color.
 const COORDINATOR_GLYPH = "wand.and.stars";
 // Its due rows come last, the latest active of them first.
@@ -931,10 +936,10 @@ function dismissSummary(w) {
   if (!summary || dismissedSummary.get(w.id) === summary) return;
   dismissedSummary.set(w.id, summary);
   setDismissTick(dismissTick() + 1);
-  if (WIDGET_STATE?.dismiss) {
+  if (widget("dismiss")) {
     cmux("workspace.create", {
       title: DISMISS_TITLE,
-      initial_command: WIDGET_STATE.dismiss + " " + w.id,
+      initial_command: widget("dismiss") + " " + w.id,
       focus: false,
     });
   }
@@ -1400,7 +1405,7 @@ function workspaceEditRow(w, entry, field) {
         const wid = w()?.id;
         if (wid && isTitle) {
           if (text) {
-            titleOverride.set(wid, text);
+            titleOverride.set(wid, { title: text, at: nowEpoch() });
             setTitleTick(titleTick() + 1);
             cmux("workspace.action", { action: "rename", workspace_id: wid, title: text });
           } else {
@@ -1552,10 +1557,9 @@ function groupEditRow(groupId) {
 // --- widgets (personal) -----------------------------------------------------------------
 // State from outside cmux. A custom sidebar cannot run processes or read files,
 // and its data context carries only cmux's own state, so cmux-sidebar-build (in
-// Grayson's dotfiles) writes the installed copy of this file with the line
-// below replaced by the current state; cmux hot-reloads the file when it
-// changes. `cmux-sidebar build` (skill/scripts) does the same on other Macs,
-// with only the parts about chats. Run from the repo directly, the line stays
+// Grayson's dotfiles) works the state out every minute and `cmux-sidebar
+// publish` (skill/scripts) hands it over. `cmux-sidebar build` does both on
+// other Macs, with only the parts about chats. Run from the repo directly, the line stays
 // null and the widget band is hidden. filterCmd, dismiss, close and groupChat
 // go on a command line as they are, so each can be a path or a path and a
 // subcommand. Shape:
@@ -1602,6 +1606,59 @@ function groupEditRow(groupId) {
 // One vault entry per vault `sandbroker locks` lists, in its order. "open" is
 // a vault with no unlock gate. `until` is the epoch second an unlock expires.
 const WIDGET_STATE = null; // @widget-state
+
+// A changed file makes cmux drop the whole scene and build it again, which
+// freezes its main thread for most of a second. So the line above holds the
+// state of the last time this file was written, and changes after that arrive
+// as live data, in the progress label of a group's header workspace:
+//   state:<epoch second of the change>:<the state's JSON, partly percent-encoded>
+// `cmux-sidebar publish` writes both. The latest counts: two labels are left
+// when the state moved to another workspace, and the file is written again,
+// with its own `at`, when a build could not reach cmux. With no label, or a
+// broken one, the last good state stays. Each key is a signal of its own, so a change re-runs
+// only what reads that key.
+const LIVE_STATE = /^state:(\d+):/;
+const widgetSlots = new Map(); // key -> { text, read, write }
+
+function widgetSlot(key) {
+  if (!widgetSlots.has(key)) {
+    const [read, write] = signal(undefined);
+    widgetSlots.set(key, { text: undefined, read, write });
+  }
+  return widgetSlots.get(key);
+}
+
+function takeWidgetState(state) {
+  for (const key of new Set([...widgetSlots.keys(), ...Object.keys(state ?? {})])) {
+    const slot = widgetSlot(key);
+    const text = JSON.stringify(state?.[key]);
+    if (text === slot.text) continue;
+    slot.text = text;
+    slot.write(state?.[key]);
+  }
+}
+
+const widget = (key) => widgetSlot(key).read();
+
+const liveLabel = computed(() => {
+  let label = "", latest = (WIDGET_STATE?.at ?? 0) - 1;
+  for (const w of data.workspaces() ?? []) {
+    const at = Number(LIVE_STATE.exec(w.progress?.label ?? "")?.[1] ?? -1);
+    if (at > latest) [label, latest] = [w.progress.label, at];
+  }
+  return label;
+});
+
+takeWidgetState(WIDGET_STATE);
+computed(() => {
+  const label = liveLabel();
+  if (!label) return;
+  try {
+    takeWidgetState(JSON.parse(decodeURIComponent(label.replace(LIVE_STATE, ""))));
+  } catch (e) {
+    log("widget state not read: " + e);
+  }
+});
 
 // Minutes a tap unlocks a vault for (sandbroker allows 1 to 480).
 const UNLOCK_MINUTES = 480;
@@ -1651,11 +1708,11 @@ const VAULT_SYMBOL = {
 // command (Grayson types his password there), rebuilds this file so the
 // indicator updates, and closes the workspace on success.
 function runGate(action, vault) {
-  if (!WIDGET_STATE?.gate) return;
+  if (!widget("gate")) return;
   const minutes = action === "unlock" ? " " + UNLOCK_MINUTES : "";
   cmux("workspace.create", {
     title: (action === "unlock" ? "Unlock " : "Lock ") + vault,
-    initial_command: WIDGET_STATE.gate + " " + action + " " + vault + minutes,
+    initial_command: widget("gate") + " " + action + " " + vault + minutes,
     focus: true,
   });
 }
@@ -1668,11 +1725,11 @@ function runGate(action, vault) {
 // expands the group, like its chevron.
 function newGroupChat(group) {
   if (!group) return;
-  if (!WIDGET_STATE?.groupChat) { cmux("workspace.group.new_workspace", { group_id: group.id }); return; }
+  if (!widget("groupChat")) { cmux("workspace.group.new_workspace", { group_id: group.id }); return; }
   cmux("workspace.create", {
     group_id: group.id,
     group_placement: "end",
-    initial_command: WIDGET_STATE.groupChat + " '" + group.name.replace(/'/g, "") + "'",
+    initial_command: widget("groupChat") + " '" + group.name.replace(/'/g, "") + "'",
     focus: true,
   });
 }
@@ -1692,8 +1749,8 @@ function newGroupChat(group) {
 // a later turn unless a click got there first (setPicker clears it): with text it
 // picks the first match, without it closes the panel.
 //
-// A reload of this file (cmux-sidebar-build, at most once a minute) starts the
-// picker closed. cmux drops the old field then, and a dropped field also sends
+// A reload of this file (it was edited or updated) starts the picker closed.
+// cmux drops the old field then, and a dropped field also sends
 // `submit`, to the new run of this file, where nothing handles it.
 const PICKER_KEY = "p:";
 const PICKER_ROWS = 6;
@@ -1714,9 +1771,11 @@ function pickerIn(groupId) {
   return picker && picker.groupId === groupId ? picker : null;
 }
 
-// Closed chats resumed since this file loaded; the next build leaves them out.
-const resumed = new Set();
-const closedChats = (g) => (WIDGET_STATE?.closed?.[g?.name] ?? []).filter((c) => !resumed.has(c.r));
+// Closed chats just resumed, and when: the state leaves them out a build later.
+const RESUME_SECONDS = 120;
+const resumed = new Map(); // ref -> { at }
+const isResumed = (ref) => resumed.has(ref) && !lapsed(resumed.get(ref), RESUME_SECONDS);
+const closedChats = (g) => (widget("closed")?.[g?.name] ?? []).filter((c) => !isResumed(c.r));
 
 // The group's name as chat names start with it ("app-feature").
 const groupPrefix = (g) => (g?.name ?? "").toLowerCase().replace(/ /g, "-") + "-";
@@ -1754,13 +1813,13 @@ function pickChat(g, chat) {
 
 // Resumes a closed chat at the end of its group, the way newGroupChat starts one.
 function resumeChat(g, ref) {
-  if (resumed.has(ref)) return;
-  resumed.add(ref);
+  if (isResumed(ref)) return;
+  resumed.set(ref, { at: nowEpoch() });
   const quoted = (s) => "'" + s.replace(/'/g, "") + "'";
   cmux("workspace.create", {
     group_id: g.id,
     group_placement: "end",
-    initial_command: WIDGET_STATE.groupChat + " --resume " + quoted(ref) + " " + quoted(g.name),
+    initial_command: widget("groupChat") + " --resume " + quoted(ref) + " " + quoted(g.name),
     focus: true,
   });
 }
@@ -2123,7 +2182,7 @@ function usageHead(agent, name, pct, hot) {
 // wash and edge in its brand color.
 function takesWash(agent) {
   const c = AGENT_COLORS[agent];
-  return WIDGET_STATE?.balance?.takes === agent ? { fill: c + "0F", edge: c + "40" } : null;
+  return widget("balance")?.takes === agent ? { fill: c + "0F", edge: c + "40" } : null;
 }
 
 // Claude over all the accounts that count (claude-swap still fetches their
@@ -2171,6 +2230,10 @@ function codexTile(c) {
   ], takesWash("codex"));
 }
 
+// What the band draws. A change to any of it rebuilds the band, and only that.
+const BAND_KEYS = ["fullScreen", "forecast", "account", "codex", "balance", "vaults"];
+const bandState = computed(() => JSON.stringify(BAND_KEYS.map(widget)));
+
 // A band above the rows: the forecast, Claude and Codex tiles, then a gap and
 // one line per gated vault. It clears the titlebar buttons, or sits near the
 // top in full screen (`fullScreen`, which cmux-fullscreen records and the
@@ -2178,7 +2241,7 @@ function codexTile(c) {
 // view, so the band scrolls with the list; it stays in view while the list
 // fits.
 function widgetBand() {
-  const s = WIDGET_STATE;
+  const s = Object.fromEntries(BAND_KEYS.map((key) => [key, widget(key)]));
   const tiles = [
     s?.forecast ? forecastTile(s.forecast) : null,
     s?.account ? claudeTile(s.account) : null,
@@ -2338,7 +2401,7 @@ function filterBar() {
 // --- root -------------------------------------------------------------------------------
 sidebar(() =>
   VStack({ spacing: 0 }, [
-    widgetBand(),
+    ForEach({ items: () => [bandState()], key: (state) => state }, widgetBand),
     orchestratorRow(),
     filterBar(),
     closeConfirmBar(),

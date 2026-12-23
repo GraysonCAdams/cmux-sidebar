@@ -38,11 +38,13 @@ To check a change, compare the same scroll in both directions with the same expa
 
 `python3 -m unittest discover -s tests` checks the `cmux-sidebar` command against a stand-in cmux and a temporary home folder.
 
-`node --test tests/` runs `sidebar.js` on the runtime prelude inside `/Applications/cmux.app` with the host stubbed, and checks what the new-chat picker does for every way its field can end, for a reload, and for drags across it.
+`node --test tests/` runs `sidebar.js` on the runtime prelude inside `/Applications/cmux.app` with the host stubbed, and checks what the new-chat picker does for every way its field can end, for a reload, and for drags across it. It also checks that live state redraws only what reads it, and that a close, collapse or selection cmux never confirms comes undone.
 
 ### Install on Grayson's Macs
 
-The account and sandbroker state can't reach a custom sidebar through cmux's data, so the installed file is generated: `cmux-sidebar-build` (Grayson's dotfiles, `scripts/.local/bin`) copies `sidebar.js` to `~/.config/cmux/sidebars/grayson.js` with the `@widget-state` line filled in, and cmux hot-reloads it. The launchd agent `com.grayson.cmux-sidebar-build` reruns it every 60 seconds and when `sidebar.js` is saved. Run from the repo directly, the band is hidden.
+The account and sandbroker state isn't in the data cmux gives a custom sidebar. `cmux-sidebar-build` (Grayson's dotfiles, `scripts/.local/bin`) works it out and hands it to `cmux-sidebar publish grayson`. The launchd agent `com.grayson.cmux-sidebar-build` runs that every 60 seconds and when `sidebar.js` is saved. Run from the repo directly, the band is hidden.
+
+`publish` puts the state in the progress label of a group's header workspace, which the sidebar reads as live data, so a change redraws only what shows it. cmux builds the whole sidebar again when its file changes, which froze it for 833 ms in one measurement. So `publish` writes `~/.config/cmux/sidebars/grayson.js`, with the state in its `@widget-state` line, only when `sidebar.js` changed or when no header is free. A header that shows notes or a progress bar isn't used.
 
 Select it from the sidebar toggle button's right-click menu, or with `cmux sidebar select grayson`.
 
@@ -63,7 +65,7 @@ There are three sizes:
 |---|---|
 | `install` | `sidebar.js` as `~/.config/cmux/sidebars/custom.js`, the skill in `~/.claude/skills`, the `cmux-sidebar` command in `~/.local/bin`, and a pre-push hook in this clone (see [The skill](#the-skill)) |
 | `install --hooks` | Entries in `~/.claude/settings.json`, after a backup. Claude Code chats started inside cmux put themselves in a group and write the `summary`, `last` and agent icon of their row |
-| `install --orchestrate` | A record of each chat, and a launchd agent, `com.cmux-sidebar.build`, that writes them into the installed sidebar every minute. This gives the wands, dimmed rows, tab counts, the Active tab and the closed chats in the picker, and lets a group have a coordinator |
+| `install --orchestrate` | A record of each chat, and a launchd agent, `com.cmux-sidebar.build`, that gives them to the installed sidebar every minute. This gives the wands, dimmed rows, tab counts, the Active tab and the closed chats in the picker, and lets a group have a coordinator |
 
 `cmux-sidebar update` pulls and installs again, `cmux-sidebar doctor` says what is set up, and `cmux-sidebar uninstall` takes back everything above. It leaves other settings and hooks alone, and keeps `~/.config/cmux-sidebar` and the groups' boards and logs.
 

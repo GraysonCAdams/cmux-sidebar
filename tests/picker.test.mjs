@@ -393,3 +393,105 @@ test("a shift-click selects across the panel's slot only chats", async () => {
   assert.equal(h.panel(), null);
   assert.deepEqual(h.took(), []);
 });
+
+// --- live state: what `cmux-sidebar publish` puts in a header's progress label
+
+const DATA = {
+  groups: [{ id: "g1", name: "App", anchorId: "a1" }],
+  workspaces: [{ id: "a1", title: "App", group: "g1" }, { id: "w-one", title: "app-tracing", group: "g1" },
+    { id: "w-two", title: "app", group: "g1", selected: true }],
+};
+const label = (at, state) => "state:" + at + ":" + JSON.stringify(state).replace(/[%"\\\s]/g, encodeURIComponent);
+function carry(h, on, text, ws = DATA.workspaces) {
+  h.data({ groups: DATA.groups, workspaces: ws.map((w) => (w.id === on ? { ...w, progress: { value: 0, label: text } } : w)) });
+}
+const shown = (h) => h.walk().filter((n) => n.type === "text").map((n) => n.props.text);
+const codex = (weeklyPct) => ({ codex: { weeklyPct, hot: false, trend: null } });
+
+test("a live change redraws what reads it and leaves the other nodes alone", () => {
+  const h = new Host({ state: { ...STATE(), ...codex(41), at: NOW } });
+  carry(h, "a1", label(NOW, { ...STATE(), ...codex(41) }));
+  const row = h.tappable("app-tracing").id;
+  assert.ok(shown(h).includes("41%"));
+  let ops = 0;
+  const apply = h.apply.bind(h);
+  h.apply = (op) => { ops += 1; apply(op); };
+  carry(h, "a1", label(NOW + 60, { ...STATE(), ...codex(42), tabs: { "w-one": 3 } }));
+  assert.ok(shown(h).includes("42%") && !shown(h).includes("41%"));
+  assert.ok(shown(h).includes("app-tracing (3)"));
+  assert.equal(h.tappable("app-tracing").id, row);
+  const changed = ops;
+  ops = 0;
+  carry(h, "a1", label(NOW + 120, { ...STATE(), ...codex(42), tabs: { "w-one": 3 } }));
+  assert.ok(ops < changed, ops + " of " + changed);
+  assert.ok(shown(h).includes("42%"));
+});
+
+test("the band appears with the first live state", () => {
+  const h = new Host({ state: null });
+  assert.ok(!shown(h).includes("Codex"));
+  carry(h, "a1", label(NOW, codex(7)));
+  assert.ok(shown(h).includes("Codex") && shown(h).includes("7%"));
+});
+
+test("a broken or missing label keeps the last good state", () => {
+  const h = new Host({ state: codex(41) });
+  carry(h, "a1", label(NOW, codex(42)));
+  for (const text of ["state:" + (NOW + 60) + ":%7B%22cod", "state:" + (NOW + 60) + ":%E0%A4%A", "notes:summary=x", ""]) {
+    carry(h, "a1", text);
+    assert.ok(shown(h).includes("42%"), text);
+  }
+});
+
+test("the latest of two labels counts, and none older than the file", () => {
+  const h = new Host({ state: { ...codex(41), at: NOW } });
+  carry(h, "a1", label(NOW - 60, codex(40)));
+  assert.ok(shown(h).includes("41%"));
+  carry(h, "w-one", label(NOW + 60, codex(43)), DATA.workspaces.map((w) => (w.id === "a1" ? { ...w, progress: { value: 0, label: label(NOW + 30, codex(42)) } } : w)));
+  assert.ok(shown(h).includes("43%"));
+});
+
+test("a live change keeps the open picker and its text", () => {
+  const h = new Host();
+  carry(h, "a1", label(NOW, STATE()));
+  h.click(h.plus());
+  h.type("sea");
+  const field = h.focused.id;
+  carry(h, "a1", label(NOW + 60, { ...STATE(), recent: ["w-one"] }));
+  assert.ok(h.panel() && h.nodes.has(field));
+});
+
+test("a close, a collapse and a selection cmux never confirms come undone", () => {
+  const h = new Host();
+  const row = () => h.tappable("app-tracing");
+  const at = (s) => h.data({ clock: { epoch: NOW + s } });
+  h.click(h.walk(row().id).find((n) => n.props.systemName === "xmark"));
+  assert.equal(row(), undefined);
+  at(29);
+  assert.equal(row(), undefined);
+  at(31);
+  assert.ok(row());
+  h.click(h.header("App"));
+  assert.equal(row(), undefined);
+  at(40);
+  assert.ok(row());
+  const lit = () => JSON.stringify(h.walk(row().id).map((n) => n.props.background ?? null));
+  const before = lit();
+  h.click(row());
+  assert.notEqual(lit(), before);
+  at(50);
+  assert.equal(lit(), before);
+});
+
+test("a resumed chat still listed two minutes later can be resumed again", async () => {
+  const h = new Host();
+  h.click(h.plus());
+  h.click(h.row("app-login"));
+  await new Promise((done) => setTimeout(done, 600)); // past the double-click guard
+  h.click(h.plus());
+  assert.equal(h.row("app-login"), undefined);
+  h.click(h.plus());
+  h.data({ clock: { epoch: NOW + 121 } });
+  h.click(h.plus());
+  assert.ok(h.row("app-login"));
+});

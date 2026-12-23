@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 REPO = Path(__file__).resolve().parent.parent
 TOOL = REPO / "skill/scripts/cmux-sidebar"
@@ -44,6 +45,10 @@ elif a[:2] == ["workspace-group", "create"]:
     print("OK workspace_group:%%d" %% n)
 elif a[:2] == ["workspace-group", "add"]:
     next(g for g in s["groups"] if g["ref"] == opt("--group"))["member_workspace_ids"].append(opt("--workspace"))
+elif "--workspace" in a and opt("--workspace") in s.get("headers", {}) and a[0] in ("sidebar-state", "set-progress", "clear-progress"):
+    header = opt("--workspace")
+    if a[0] == "sidebar-state": print("cwd=/x\\nprogress=" + s["headers"][header])
+    else: s["headers"][header] = "0.00 " + opt("--label") if a[0] == "set-progress" else "none"
 elif a[0] == "sidebar-state": print("cwd=/x\\nprogress=" + s["progress"])
 elif a[0] == "set-progress": s["progress"] = "0.00 " + opt("--label")
 elif a[0] == "clear-progress": s["progress"] = "none"
@@ -84,7 +89,7 @@ class Case(unittest.TestCase):
 
     def clone(self):
         """A clone of this repo with the working copy's tool, for whatever writes into the repo the
-        tool is in. Never run `install` from here: a worktree shares its hooks with the real clone."""
+        tool is in. Never run `install` or `uninstall` from here: a worktree shares its hooks with the real clone."""
         d = self.home / "clone"
         subprocess.run(["git", "clone", "-q", str(REPO), str(d)], check=True)
         for name in ("skill", "sidebar.js"):
@@ -732,6 +737,57 @@ class Chats(Case):
         self.run_tool("filter", "active")
         self.assertEqual(self.widget()["filter"], "active")
         self.assertNotEqual(f.stat().st_mtime, 1)
+
+    def headers(self, **held):
+        """Gives the groups header workspaces with these progress labels."""
+        groups = self.get("groups")
+        for g, h in zip(groups, sorted(held)):
+            g["anchor_workspace_id"] = h
+        self.put(groups=groups, headers=held)
+
+    def live(self, header):
+        kind, at, payload = self.get("headers")[header].split(" ", 1)[1].split(":", 2)
+        self.assertEqual((kind, abs(int(at) - time.time()) < 60), ("state", True))
+        self.assertNotRegex(payload, r'["\\\s]')
+        return json.loads(unquote(payload))
+
+    def test_a_change_travels_as_live_data_and_leaves_the_file_alone(self):
+        self.chat("one", 'site "50%" \\ \u00e9', hours=30, closed=1)
+        self.headers(H1="none", H2="none")
+        first = self.widget()
+        self.assertEqual(self.live("H1"), {k: v for k, v in first.items() if k != "at"})
+        self.assertEqual(self.get("headers")["H2"], "none")
+        f = self.home / ".config/cmux/sidebars/custom.js"
+        os.utime(f, (1, 1))
+        self.run_tool("filter", "active")
+        self.run_tool("build")
+        self.assertEqual((self.live("H1")["filter"], f.stat().st_mtime), ("active", 1))
+        self.put(calls=[])
+        self.run_tool("build")
+        self.assertNotIn("set-progress", [c[0] for c in self.get("calls")])
+        f.write_text(f.read_text().replace("const SETTINGS", "const  SETTINGS"))  # sidebar.js has changed since
+        self.assertEqual(self.widget()["filter"], "active")
+
+    def test_the_state_keeps_off_headers_in_use_and_falls_back_to_the_file(self):
+        self.chat("one", "site-search")
+        note = "0.00 notes:summary=x"
+        self.headers(H1=note, H2="none")
+        self.widget()
+        self.assertEqual((self.get("headers")["H1"], self.live("H2")["filter"]), (note, "all"))
+        self.put(headers={"H1": "none", "H2": self.get("headers")["H2"]})
+        self.run_tool("build")
+        self.assertEqual(self.get("headers")["H1"], "none")  # it stays where it is
+        self.put(headers={"H1": note, "H2": "0.40 Building"})
+        self.run_tool("filter", "active")
+        w = self.widget()
+        self.assertEqual((w["filter"], abs(w["at"] - time.time()) < 60), ("active", True))
+        self.assertEqual(self.get("headers"), {"H1": note, "H2": "0.40 Building"})
+
+    def test_uninstall_takes_the_state_off_the_header(self):
+        self.headers(H1="none")
+        self.widget()
+        self.run_tool("uninstall", tool=self.clone()[1])
+        self.assertEqual(self.get("headers")["H1"], "none")
 
     def test_the_same_state_comes_from_the_records_when_cmux_refuses(self):
         self.chat("lead", "site")
