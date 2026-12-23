@@ -750,16 +750,11 @@ function leadingKind(w) {
 }
 const titleBell = (w) => compactKind(w) === "needsInput";
 
-// Personal: a working agent (with or without running subagents) gets a
-// spinner in the leading slot. A custom sidebar has no timers and its data
-// ticks about once a second, so the spinner is the progress.indicator symbol
-// turned SPINNER_DEGREES_PER_TICK further on each clock tick; .rotation()
-// springs between the angles, which reads as a slow spin. Counting from the
-// load time keeps the angles small.
+// Personal: a working agent (with or without running subagents) gets the
+// progress.indicator symbol in the leading slot, standing still. Turning it on
+// each clock tick makes the host animate every working row without a pause,
+// which took about 30% of cmux's main thread against 5 to 11% still.
 const spinnerKind = (k) => k === "running" || k === "subagents";
-const SPINNER_DEGREES_PER_TICK = 120;
-const SPINNER_EPOCH0 = Math.floor(Date.now() / 1000);
-const spinnerAngle = () => ((data.clock()?.epoch ?? SPINNER_EPOCH0) - SPINNER_EPOCH0) * SPINNER_DEGREES_PER_TICK;
 
 const agentRunning = (w) => SETTINGS.showAgentActivity && (w?.agents ?? []).some((a) => a.status === "working");
 
@@ -1209,13 +1204,12 @@ function workspaceRow(w, entry) {
         .paddingTrailing(M.titleRowSpacing)
         .frame({ width: M.accessorySide + M.titleRowSpacing, height: M.accessorySide }),
     // Reserve the compact slot even when its glyph is invisible so titles align.
-    // Personal: a spinner while an agent works, a faint hollow dot for unseen
+    // Personal: a still symbol while an agent works, a faint hollow dot for unseen
     // output (the built-in draws a pulsing dot and a blue dot).
     compact &&
       Image(() => (spinnerKind(lead()) ? "progress.indicator" : "circle"))
         .font(() => (spinnerKind(lead()) ? M.compactGlyphFontSize : M.unseenDotSize))
         .color(() => (sel() ? C.selected60 : (spinnerKind(lead()) ? C.secondary : C.unseenFaint)))
-        .rotation(() => (spinnerKind(lead()) ? spinnerAngle() : 0))
         .opacity(() => (lead() ? 1 : 0))
         .paddingTrailing(M.compactGlyphTitleSpacing)
         .frame({ width: M.compactGlyphFontSize + M.compactGlyphTitleSpacing, height: M.compactGlyphFontSize }),
@@ -2215,7 +2209,7 @@ function outstandingCount(w) {
 // Personal: the orchestrator card. A click selects the chat and reads it, as a
 // plain row click does. It has no menu, no drag and no rename, so it stays first.
 // Teal marks it: a full-height rail, a light wash and a larger agent glyph,
-// with the status (bell, spinner, unread badge) at the trailing edge and the
+// with the status (bell, working symbol, unread badge) at the trailing edge and the
 // note lines starting under the title text.
 function orchestratorRow() {
   const w = () => orchestratorWs();
@@ -2258,7 +2252,6 @@ function orchestratorRow() {
       If(() => working() && !titleBell(w()), () => Group([
         Image("progress.indicator").font(M.compactGlyphFontSize)
           .color(() => (sel() ? C.selected80 : C.secondary))
-          .rotation(() => spinnerAngle())
           .frame({ width: M.spinnerSide, height: M.spinnerSide }),
       ])),
       If(unread, () => Group([Gap(M.noteIconGap), unreadBadge(w)])),

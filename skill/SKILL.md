@@ -101,7 +101,7 @@ cmux-sidebar note "$CMUX_WORKSPACE_ID" summary ""        # remove it
 The hooks write `summary` (first sentence of the last reply), `last` (time) and `agent` (the icon),
 so write one yourself only for something a person should see at a glance. About 34 characters fit.
 Notes live in the row's progress label, since a custom sidebar cannot read `cmux set-status`; do
-not run `cmux set-progress` on a row that shows notes. The spinner, bell and unread badge come from
+not run `cmux set-progress` on a row that shows notes. The working symbol, bell and unread badge come from
 cmux itself.
 
 ## Orchestration
