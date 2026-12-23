@@ -971,8 +971,8 @@ function Gap(width) {
   return Rectangle().fill("clear").frame({ width, height: 1 });
 }
 
-// Personal: true while the chat's agent has highlighted it (pinned-answers'
-// highlight_chat, via the `highlight` note cmux-sidebar-decisions writes).
+// Personal: true while the chat's agent has highlighted it (the Needs
+// attention pane's highlight_chat, via the `highlight` note).
 function isHighlighted(w) {
   return !!notesOf(w).highlight;
 }
@@ -994,8 +994,8 @@ function agentGlyph(w) {
   return AGENT_GLYPHS[notesOf(w).agent] ?? null;
 }
 
-// Personal: the chat's open decisions, from the `decisions` note that
-// cmux-sidebar-decisions writes for the pinned-answers plugin.
+// Personal: the chat's open decisions, from the `decisions` note that the
+// Needs attention pane (dock/) writes.
 function decisionsOf(w) {
   const n = parseInt(notesOf(w).decisions ?? "", 10);
   return Number.isFinite(n) && n > 0 ? n : 0;

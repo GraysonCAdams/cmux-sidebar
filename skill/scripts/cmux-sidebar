@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""cmux-sidebar: installs the sidebar, keeps cmux workspaces grouped and labelled, and lets the
-Claude chats of a group work under a coordinator.
+"""cmux-sidebar: installs the sidebar and the Needs attention pane, keeps cmux workspaces grouped and
+labelled, and lets the Claude chats of a group work under a coordinator.
 
-  cmux-sidebar install [--hooks] [--orchestrate] [--skill-only] [--name NAME]
+  cmux-sidebar install [--hooks] [--orchestrate] [--dock] [--skill-only] [--name NAME]
   cmux-sidebar update                      git pull, then install again
   cmux-sidebar uninstall [--name NAME]     take back what install added
   cmux-sidebar doctor                      say what is and is not set up
@@ -34,7 +34,8 @@ Run by other programs, not by hand:
 
 Group rules are this machine's own and stay out of the repo: ~/.config/cmux-sidebar/groups.json
 (see skill/groups.example.json). Without that file a workspace is grouped by its git repo.
-Standard library only; runs on the Python 3.9 that macOS ships with its developer tools.
+Standard library only; runs on the Python 3.9 that macOS ships with its developer tools. The pane
+(dock/) runs on Node.
 """
 import argparse
 import fcntl
@@ -61,6 +62,14 @@ SETTINGS = HOME / ".claude/settings.json"
 LINK = HOME / ".local/bin/cmux-sidebar"
 HOOK = '"$HOME/.local/bin/cmux-sidebar" hook'
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+DOCK = REPO / "dock"               # the Needs attention pane, a program of its own: cmux-attention
+DOCK_LINK = HOME / ".local/bin/cmux-attention"
+DOCK_STATE = HOME / ".local/state/cmux-attention"
+DOCK_NODE = HOME / ".config/cmux-attention/node"  # path of the Node it runs on
+DOCK_HOOK = '[ -x "$HOME/.local/bin/cmux-attention" ] || exit 0; "$HOME/.local/bin/cmux-attention" hook %s --agent claude'
+DOCK_EVENTS = {"SessionStart": "session-start", "UserPromptSubmit": "prompt", "PostToolUse": "step", "Stop": "stop"}
+NODE = (22, 18)                    # the first that runs TypeScript as it is
+OLD_PLUGINS = ("pinned-answers", "show-your-work")  # Claude Code plugins with the same tools as the pane
 STATE = HOME / ".local/state/cmux-sidebar"
 CHATS = STATE / "chats"            # one JSON record per Claude session
 BOARDS = STATE / "groups"          # SLUG.md, the coordinator's board, and SLUG.log
@@ -405,8 +414,14 @@ def doing(every):
     for s in known.get("sessions", []):
         if s.get("session_id") in states and s.get("agent_lifecycle") == "needsInput":
             states[s["session_id"]] = "waiting"
-    # A reply that ends in a question waits too, until the person writes again.
-    return {i: "waiting" if s == "idle" and every[i]["asks"] else s for i, s in states.items()}
+    # A reply that ends in a question waits too, until the person writes again, and so does a chat
+    # with a decision open in the Needs attention pane.
+    return {i: "waiting" if s == "idle" and (every[i]["asks"] or deciding(i)) else s for i, s in states.items()}
+
+
+def deciding(session):
+    board = read_json(DOCK_STATE / "chats" / ("claude_%s.json" % session), {})
+    return any(p.get("kind") == "decision" for p in board.get("pins", []))
 
 
 def slug(group):
@@ -858,6 +873,11 @@ def role(every, chat):
             "When the person asks for clearly different work, start a chat for it: cmux-sidebar start" % (group, slug(group)))
 
 
+PANE_RULE = ("The person follows their chats in the Needs attention pane in cmux. In the same reply, pin every answer to a question of theirs "
+             "and every decision you wait on, with its options (cmux-attention: pin_item), and show visual work there (show_image and its siblings). "
+             "Clear what their next message settled (clear_items). More: The Needs attention pane in the cmux-sidebar skill.")
+
+
 def hook():
     """SessionStart groups the chat's workspace; every prompt and reply stamps its notes. After
     install --orchestrate each event also updates the chat's record.
@@ -879,11 +899,14 @@ def hook():
             if text:
                 notes["summary"] = text
         set_notes(ws, notes)
-        if recording and refresh():
+        told = [PANE_RULE] if kind == "SessionStart" and dock_linked() else []
+        known = recording and refresh()
+        if known and kind == "SessionStart":
             every = chats()
-            text = role(every, every.get(event["session_id"])) if kind == "SessionStart" else None
-            if text:
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}))
+            told += filter(None, [role(every, every.get(event["session_id"]))])
+        if told:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "additionalContext": "\n\n".join(told)}}))
+        if known:
             report_held()
     except (Exception, SystemExit) as e:
         print("cmux-sidebar hook: %s" % e, file=sys.stderr)
@@ -902,7 +925,17 @@ def link(path, target):
 
 
 def our_hook(entry):
-    return entry.get("command") == HOOK
+    return entry.get("command") in [HOOK] + [DOCK_HOOK % step for step in DOCK_EVENTS.values()]
+
+
+def sidebar_hooks(events):
+    # Claude Code does not wait for async hooks when it exits, so SessionEnd's is not one.
+    return [(e, {"type": "command", "command": HOOK, "timeout": 10 if e == "SessionEnd" else 30, "async": e != "SessionEnd"}) for e in events]
+
+
+def dock_hooks():
+    """The prompt's hook hands the chat a note on what is open, so Claude waits for that one."""
+    return [(e, {"type": "command", "command": DOCK_HOOK % step, "timeout": 10, "async": step != "prompt"}) for e, step in DOCK_EVENTS.items()]
 
 
 def save_settings(path, settings):
@@ -913,17 +946,16 @@ def save_settings(path, settings):
     write(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
 
 
-def add_hooks(events):
+def add_hooks(wanted):
     path = SETTINGS.resolve()
     settings = json.loads(path.read_text()) if path.exists() else {}
     hooks, added = settings.setdefault("hooks", {}), []
-    for event in events:
+    for event, entry in wanted:
         entries = hooks.setdefault(event, [])
-        if not any(our_hook(h) for e in entries for h in e.get("hooks", [])):
-            # Claude Code does not wait for async hooks when it exits, so SessionEnd's is not one.
-            entry = {"type": "command", "command": HOOK, "timeout": 30, "async": True}
-            entries.append({"hooks": [entry if event != "SessionEnd" else {**entry, "timeout": 10, "async": False}]})
-            added.append(event)
+        if not any(h.get("command") == entry["command"] for e in entries for h in e.get("hooks", [])):
+            entries.append({"hooks": [entry]})
+            if event not in added:
+                added.append(event)
     if not added:
         print("hooks    already in %s" % path)
         return
@@ -940,7 +972,8 @@ def remove_hooks():
             entry["hooks"] = [h for h in entry["hooks"] if not our_hook(h)]
             if not entry["hooks"]:
                 entries.remove(entry)
-            removed.append(event)
+            if event not in removed:
+                removed.append(event)
         if not entries and event in removed:
             del hooks[event]
     if removed:
@@ -977,6 +1010,92 @@ def load_agent():
     sys.exit("cmux-sidebar: launchd did not take %s: %s" % (AGENT, r.stderr.strip()))
 
 
+def dock_linked():
+    return DOCK_LINK.is_symlink() and DOCK_LINK.resolve() == (DOCK / "bin/cmux-attention").resolve()
+
+
+def find_node():
+    """A Node new enough for the pane. It may not be the one on PATH: version managers switch that."""
+    found = [read_text(DOCK_NODE), shutil.which("node"), "/opt/homebrew/bin/node", "/usr/local/bin/node",
+             *sorted(glob.glob(str(HOME / ".nvm/versions/node/*/bin/node")), reverse=True)]
+    for path in filter(None, found):
+        try:
+            r = subprocess.run([path, "-p", "process.versions.node + ' ' + process.execPath"], capture_output=True, text=True, timeout=20)
+            version, real = r.stdout.strip().split(" ", 1)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+        if tuple(int(n) for n in version.split(".")[:2]) >= NODE:
+            # Homebrew's link outlives an upgrade; a version manager's may be gone with the terminal.
+            return path if path.startswith(("/opt/homebrew/bin/", "/usr/local/bin/")) else real
+    return None
+
+
+def read_text(path):
+    return path.read_text().strip() if path.exists() else ""
+
+
+def dock_packages(node):
+    """npm's packages for the pane, fetched only when the ones in place are not what it needs."""
+    need = read_json(DOCK / "package-lock.json", {}).get("packages", {})
+    have = read_json(DOCK / "node_modules/.package-lock.json", {}).get("packages", {})
+    if all(have.get(k, {}).get("version") == p["version"] for k, p in need.items() if k and not any(p.get(o) for o in ("dev", "optional", "devOptional", "peer"))):
+        return
+    npm = os.environ.get("CMUX_SIDEBAR_NPM") or next((p for p in (os.path.join(os.path.dirname(node), "npm"), shutil.which("npm")) if p and os.access(p, os.X_OK)), None)
+    if npm is None:
+        sys.exit("cmux-sidebar: the pane needs npm, which comes with Node")
+    r = subprocess.run([npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=DOCK, capture_output=True, text=True,
+                       env=dict(os.environ, PATH=os.path.dirname(node) + os.pathsep + os.environ.get("PATH", "")))
+    if r.returncode != 0:
+        sys.exit("cmux-sidebar: npm could not fetch the pane's packages, so the pane is not installed:\n%s" % r.stderr.strip())
+    print("packages fetched into %s" % (DOCK / "node_modules"))
+
+
+def claude_mcp(*args):
+    exe = os.environ.get("CMUX_SIDEBAR_CLAUDE") or shutil.which("claude")
+    return exe is not None and subprocess.run([exe, "mcp", *args], capture_output=True, text=True).returncode == 0
+
+
+def dock_server():
+    """The pane's entry among Claude Code's own MCP servers, or None."""
+    return read_json(HOME / ".claude.json", {}).get("mcpServers", {}).get("cmux-attention")
+
+
+def install_dock():
+    node = find_node()
+    if node is None:
+        sys.exit("cmux-sidebar: the pane needs Node %d.%d or later (brew install node), so it is not installed" % NODE)
+    dock_packages(node)
+    write(DOCK_NODE, node + "\n")
+    link(DOCK_LINK, DOCK / "bin/cmux-attention")
+    add = ("add", "--scope", "user", "cmux-attention", "--", str(DOCK_LINK), "mcp")
+    server = dock_server()
+    if server is None:
+        print("tools    given to Claude Code" if claude_mcp(*add) else "tools    NOT given to Claude Code; run: claude mcp %s" % " ".join(map(shlex.quote, add)))
+    elif server.get("command") != str(DOCK_LINK):
+        print("tools    Claude Code has another cmux-attention, left alone: %s" % server.get("command"))
+    subprocess.run([str(DOCK_LINK), "stop"], capture_output=True)  # the next chat starts the installed version
+    if (cmux_json("browser", "status", "--json") or {}).get("enabled") is False:
+        print("pane     cannot open while cmux's browser is off: cmux browser enable")
+    for plugin in old_plugins():
+        print("plugin   %s does the same job, so chats would do it twice: claude plugin uninstall %s" % (plugin.split("@")[0], plugin))
+    print("pane     opens in cmux's Dock at the first pin of a chat started from now on")
+
+
+def old_plugins():
+    return [p for p, on in read_json(SETTINGS, {}).get("enabledPlugins", {}).items() if on and p.split("@")[0] in OLD_PLUGINS]
+
+
+def uninstall_dock():
+    if not dock_linked():
+        return
+    subprocess.run([str(DOCK_LINK), "stop"], capture_output=True)
+    if (dock_server() or {}).get("command") == str(DOCK_LINK) and claude_mcp("remove", "--scope", "user", "cmux-attention"):
+        print("removed  cmux-attention from Claude Code's MCP servers")
+    DOCK_LINK.unlink()
+    DOCK_NODE.unlink(missing_ok=True)
+    print("removed  %s" % DOCK_LINK)
+
+
 def sidebar_file(name):
     return HOME / ".config/cmux/sidebars" / (name + ".js")
 
@@ -986,7 +1105,7 @@ def plain(text):
     return MARKER.sub("const WIDGET_STATE = null; // @widget-state", text)
 
 
-def install(name, with_hooks, orchestrate, skill_only):
+def install(name, with_hooks, orchestrate, dock, skill_only):
     link(HOME / ".claude/skills/cmux-sidebar", SKILL)
     link(LINK, Path(__file__).resolve())
     guard_pushes()
@@ -994,6 +1113,7 @@ def install(name, with_hooks, orchestrate, skill_only):
         return
     target = sidebar_file(name)
     ours = INSTALLED.exists() and INSTALLED.read_text() == name
+    dock = dock or dock_linked()
     source = (REPO / "sidebar.js").read_text()
     if target.exists() and target.read_text() != source and not ours:
         # A file with its state filled in belongs to a generator, which would overwrite this copy.
@@ -1011,10 +1131,12 @@ def install(name, with_hooks, orchestrate, skill_only):
     print("sidebar  %s" % (r.stdout.strip().splitlines() or [r.stderr.strip()])[0])
     if r.returncode != 0:
         sys.exit(1)
-    if with_hooks:
-        add_hooks(EVENTS + (("SessionEnd",) if orchestrate else ()))
+    if with_hooks or dock:
+        add_hooks(sidebar_hooks(EVENTS + (("SessionEnd",) if orchestrate else ())) + (dock_hooks() if dock else []))
     if orchestrate:
         load_agent()
+    if dock:
+        install_dock()
     print("\nShow it with:  cmux sidebar select %s" % name)
 
 
@@ -1027,6 +1149,7 @@ def uninstall(name):
         AGENT.unlink()
         print("removed  %s" % AGENT)
     remove_hooks()
+    uninstall_dock()
     uncarry()
     target = sidebar_file(name)
     if target.exists() and "// @widget-state" in target.read_text():
@@ -1045,7 +1168,7 @@ def uninstall(name):
         if path.is_symlink() and path.resolve() == target:
             path.unlink()
             print("removed  %s" % path)
-    print("kept     %s and %s" % (CONFIG, BOARDS))
+    print("kept     %s, %s and %s" % (CONFIG, BOARDS, DOCK_STATE))
 
 
 def doctor():
@@ -1063,6 +1186,12 @@ def doctor():
     say(pushes_checked(), "pushes from this clone are checked for private words", "cmux-sidebar install says why not")
     say(bool(load_rules().get("private_words")), "private words to look for", 'groups.json: "private_words"; until then only group names, the user name and home paths are')
     say(bool(local_email()), "commit email chosen for this clone", EMAIL_FIX)
+    say(dock_linked(), "Needs attention pane installed", "optional: cmux-sidebar install --dock")
+    if dock_linked():
+        say(os.access(read_text(DOCK_NODE), os.X_OK), "the pane's Node is there", "cmux-sidebar install --dock")
+        say(dock_server() is not None, "the pane's tools given to Claude Code", "cmux-sidebar install --dock")
+        say((cmux_json("browser", "status", "--json") or {}).get("enabled") is not False, "cmux's browser on, which the pane needs", "cmux browser enable")
+        say(not old_plugins(), "no older plugin doing the pane's job", "claude plugin uninstall " + " ".join(old_plugins()))
     if not INSTALLED.exists():
         say(False, "chats recorded, coordinators", "optional: cmux-sidebar install --orchestrate")
         return
@@ -1228,6 +1357,7 @@ def main():
     a = sub.add_parser("install")
     a.add_argument("--hooks", action="store_true")
     a.add_argument("--orchestrate", action="store_true", help="record chats, run coordinators; includes --hooks")
+    a.add_argument("--dock", action="store_true", help="the Needs attention pane; includes --hooks, needs Node")
     a.add_argument("--skill-only", action="store_true")
     a.add_argument("--name", default="custom")
     for cmd in ("update", "uninstall"):
@@ -1274,7 +1404,7 @@ def main():
     a.add_argument("url")
     o = p.parse_args()
     if o.cmd == "install":
-        install(o.name, o.hooks, o.orchestrate, o.skill_only)
+        install(o.name, o.hooks, o.orchestrate, o.dock, o.skill_only)
     elif o.cmd == "update":
         subprocess.run(["git", "-C", str(REPO), "pull", "--ff-only"], check=True)
         # The pulled version installs itself, under the name `build` writes to if there is one.

@@ -93,9 +93,9 @@ class Case(unittest.TestCase):
         tool is in. Never run `install` or `uninstall` from here: a worktree shares its hooks with the real clone."""
         d = self.home / "clone"
         subprocess.run(["git", "clone", "-q", str(REPO), str(d)], check=True)
-        for name in ("skill", "sidebar.js"):
+        for name in ("skill", "dock", "sidebar.js"):
             if (REPO / name).is_dir():
-                shutil.copytree(REPO / name, d / name, dirs_exist_ok=True)
+                shutil.copytree(REPO / name, d / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules"))
             else:
                 shutil.copy2(REPO / name, d / name)
         return d, d / "skill/scripts/cmux-sidebar"
@@ -213,6 +213,89 @@ class Rows(Case):
         skill.unlink()
         skill.mkdir()
         self.assertNotEqual(self.run_tool("install", ok=False, tool=tool).returncode, 0)
+
+
+class Dock(Case):
+    """`install --dock`: the Needs attention pane's program, hooks and tools, with stand-ins for npm and claude."""
+
+    def setUp(self):
+        super().setUp()
+        for name, body in (("npm", 'echo "$PWD $@" >> "$HOME/npm.log"; mkdir -p node_modules; cp package-lock.json node_modules/.package-lock.json'),
+                           ("claude", 'echo "$@" >> "$HOME/claude.log"; [ "$2" = add ] && printf \'{"mcpServers":{"cmux-attention":{"command":"%s"}}}\' "$7" > "$HOME/.claude.json"; exit 0')):
+            f = self.home / name
+            f.write_text("#!/bin/sh\n%s\n" % body)
+            f.chmod(0o755)
+        # A port of its own, so `stop` cannot reach a real viewer.
+        self.env.update(CMUX_SIDEBAR_NPM=str(self.home / "npm"), CMUX_SIDEBAR_CLAUDE=str(self.home / "claude"), CMUX_ATTENTION_PORT="47391")
+        self.settings = self.home / ".claude/settings.json"
+        self.settings.parent.mkdir()
+        self.mine = {"enabledPlugins": {"pinned-answers@somewhere": True, "show-your-work@somewhere": False}, "hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": "mine"}]}]}}
+        self.settings.write_text(json.dumps(self.mine))
+        self.link = self.home / ".local/bin/cmux-attention"
+
+    def commands(self, event):
+        return [h["command"] for e in json.loads(self.settings.read_text())["hooks"].get(event, []) for h in e["hooks"]]
+
+    def test_install_update_and_uninstall(self):
+        d, tool = self.clone()
+        out = self.run_tool("install", "--dock", tool=tool).stdout
+        self.assertEqual(self.link.resolve(), d / "dock/bin/cmux-attention")
+        self.assertIn("claude plugin uninstall pinned-answers@somewhere", out)
+        self.assertNotIn("show-your-work", out)
+        self.assertIn("mcp add --scope user cmux-attention -- %s mcp" % self.link, (self.home / "claude.log").read_text())
+        self.assertIn("%s ci --omit=dev" % (d / "dock"), (self.home / "npm.log").read_text())
+        self.assertEqual(self.commands("PostToolUse")[0], "mine")
+        self.assertIn("hook step --agent claude", self.commands("PostToolUse")[1])
+        self.assertEqual(len(self.commands("UserPromptSubmit")), 2)  # the sidebar's and the pane's
+        waits = [h.get("async") for e in json.loads(self.settings.read_text())["hooks"]["UserPromptSubmit"] for h in e["hooks"] if "cmux-attention" in h["command"]]
+        self.assertEqual(waits, [False])
+        doctor = self.run_tool("doctor", tool=tool).stdout
+        self.assertIn("ok   Needs attention pane", doctor)
+        self.assertIn("no   no older plugin", doctor)
+        # What `update` runs: no --dock, and the pane stays, with nothing added or fetched twice.
+        before = self.settings.read_text()
+        self.run_tool("install", tool=tool)
+        self.assertEqual(self.settings.read_text(), before)
+        self.assertEqual(len((self.home / "claude.log").read_text().splitlines()), 1)
+        self.assertEqual(len((self.home / "npm.log").read_text().splitlines()), 1)
+        # An update that needs other packages gets them.
+        lock = d / "dock/package-lock.json"
+        lock.write_text(lock.read_text().replace('"node_modules/marked": {\n      "version": "', '"node_modules/marked": {\n      "version": "9'))
+        self.run_tool("install", tool=tool)
+        self.assertEqual(len((self.home / "npm.log").read_text().splitlines()), 2)
+        # The person's plugins are theirs to remove.
+        self.run_tool("uninstall", tool=tool)
+        self.assertEqual(json.loads(self.settings.read_text()), self.mine)
+        self.assertFalse(self.link.is_symlink())
+        self.assertIn("mcp remove --scope user cmux-attention", (self.home / "claude.log").read_text())
+
+    def test_a_chat_is_told_of_the_pane_only_where_it_is_installed(self):
+        tool = self.clone()[1]
+        start = lambda: self.run_tool("hook", stdin=json.dumps({"hook_event_name": "SessionStart", "cwd": str(self.home), "session_id": "one"}), tool=tool).stdout
+        self.assertEqual(start(), "")
+        self.run_tool("install", "--dock", tool=tool)
+        self.assertIn("pin_item", json.loads(start())["hookSpecificOutput"]["additionalContext"])
+
+    def test_without_a_new_enough_node_the_rest_is_installed_and_said_so(self):
+        old = self.home / "bin/node"
+        old.parent.mkdir()
+        old.write_text('#!/bin/sh\necho "20.1.0 $0"\n')
+        old.chmod(0o755)
+        tool = self.clone()[1]
+        text = tool.read_text()  # this Mac's own Nodes must not be found
+        tool.write_text(text.replace('"/opt/homebrew/bin/node", "/usr/local/bin/node",', ""))
+        self.env["PATH"] = "%s:/usr/bin:/bin" % old.parent
+        r = self.run_tool("install", "--dock", ok=False, tool=tool)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("needs Node 22.18", r.stderr)
+        self.assertFalse(self.link.is_symlink())
+        self.assertTrue((self.home / ".config/cmux/sidebars/custom.js").exists())
+
+    def test_another_program_of_that_name_is_left_alone(self):
+        self.link.parent.mkdir(parents=True)
+        self.link.write_text("theirs")
+        self.assertIn("already exists", self.run_tool("install", "--dock", ok=False, tool=self.clone()[1]).stderr)
+        self.assertEqual(self.link.read_text(), "theirs")
 
 
 class Publishing(Case):
@@ -695,6 +778,14 @@ class Chats(Case):
             (d / (sid + ".json")).write_text(json.dumps({"sessionId": sid, "pid": os.getpid(), "status": status}))
         listed = {l.split()[1] for l in self.run_tool("stale", "Site").stdout.splitlines()}
         self.assertEqual(listed, {"site-old", "site-esc"})
+        # Neither is a chat with a decision open in the Needs attention pane; an answer there waits on nobody.
+        boards = self.home / ".local/state/cmux-attention/chats"
+        boards.mkdir(parents=True)
+        for sid, kind in (("old", "decision"), ("esc", "answer")):
+            (boards / ("claude_%s.json" % sid)).write_text(json.dumps({"pins": [{"kind": kind}]}))
+        self.assertEqual({l.split()[1] for l in self.run_tool("stale", "Site").stdout.splitlines()}, {"site-esc"})
+        self.assertIn("waiting on an answer", self.fails("close", "site-old"))
+        shutil.rmtree(boards)
         self.assertEqual(set(self.widget()["due"]), {"W-old", "W-esc"})
 
     def test_close_refuses_a_chat_that_is_not_finished(self):

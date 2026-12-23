@@ -50,22 +50,23 @@ Select it from the sidebar toggle button's right-click menu, or with `cmux sideb
 
 ### Install on any Mac
 
-This needs cmux, git and Python 3.9 or later, and none of the dotfiles:
+This needs cmux, git, Python 3.9 or later, and Node 22.18 or later for `--dock`. It needs none of the dotfiles:
 
 ```sh
 git clone https://github.com/GraysonCAdams/cmux-sidebar.git
 cd cmux-sidebar
-skill/scripts/cmux-sidebar install --orchestrate
+skill/scripts/cmux-sidebar install --orchestrate --dock
 cmux sidebar select custom
 ```
 
-There are three sizes:
+Leave out what you do not want:
 
 | Command | Adds |
 |---|---|
 | `install` | `sidebar.js` as `~/.config/cmux/sidebars/custom.js`, the skill in `~/.claude/skills`, the `cmux-sidebar` command in `~/.local/bin`, and a pre-push hook in this clone (see [The skill](#the-skill)) |
 | `install --hooks` | Entries in `~/.claude/settings.json`, after a backup. Claude Code chats started inside cmux put themselves in a group and write the `summary`, `last` and agent icon of their row |
 | `install --orchestrate` | A record of each chat, and a launchd agent, `com.cmux-sidebar.build`, that gives them to the installed sidebar every minute. This gives the wands, dimmed rows, tab counts, the Active tab and the closed chats in the picker, and lets a group have a coordinator |
+| `install --dock` | The [Needs attention pane](dock/README.md) in cmux's Dock, on the right: every chat's answers, decisions to tap and shown work in one place. Includes `--hooks` |
 
 `cmux-sidebar update` pulls and installs again, `cmux-sidebar doctor` says what is set up, and `cmux-sidebar uninstall` takes back everything above. It leaves other settings and hooks alone, and keeps `~/.config/cmux-sidebar` and the groups' boards and logs.
 
@@ -77,7 +78,7 @@ A group with `"coordinator": true` there has a coordinator: the chat titled with
 
 cmux only answers programs started inside it, unless `cmux.json` sets `automation.socketControlMode` to `automation`, which lets any program of yours drive cmux. Orchestration works without that: the launchd agent then reads only the records that the chats' hooks keep, so a row renamed or moved by hand is picked up at the next prompt or reply in any chat.
 
-Not included: the usage tiles, the vault lines, decision counts and the outstanding count on the `orchestrator` card, which need Grayson's dotfiles. Only Claude Code chats are recorded, not Codex ones.
+Not included: the usage tiles, the vault lines and the outstanding count on the `orchestrator` card, which need Grayson's dotfiles. Only Claude Code chats are recorded, not Codex ones.
 
 ### The skill
 

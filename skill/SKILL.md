@@ -1,6 +1,6 @@
 ---
 name: cmux-sidebar
-description: How to work with cmux and its custom sidebar - find, name, open, message and close workspaces, tabs and terminals; put chats in sidebar groups, by hand or automatically; write the summary and time lines under a row; run or report to a group's coordinator chat, or the orchestrator chat above the groups; and install, update, change or publish the sidebar itself. Use when a request mentions cmux, the sidebar, a workspace, a chat's row, a sidebar group, auto-grouping, a coordinator, closing or reopening finished chats, row colors, "open this in a new tab or workspace", "tell the other chat", or a sidebar that looks wrong or out of date.
+description: How to work with cmux and its custom sidebar - find, name, open, message and close workspaces, tabs and terminals; put chats in sidebar groups, by hand or automatically; write the summary and time lines under a row; run or report to a group's coordinator chat, or the orchestrator chat above the groups; pin answers and decisions in the Needs attention pane in the Dock; and install, update, change or publish the sidebar itself. Use when a request mentions cmux, the sidebar, a workspace, a chat's row, a sidebar group, auto-grouping, a coordinator, the Dock, the Needs attention pane, pins, closing or reopening finished chats, row colors, "open this in a new tab or workspace", "tell the other chat", or a sidebar that looks wrong or out of date.
 ---
 
 # cmux and its sidebar
@@ -104,6 +104,26 @@ so write one yourself only for something a person should see at a glance. About 
 Notes live in the row's progress label, since a custom sidebar cannot read `cmux set-status`; do
 not run `cmux set-progress` on a row that shows notes. The working symbol, bell and unread badge come from
 cmux itself.
+
+## The Needs attention pane
+
+On after `cmux-sidebar install --dock`: one pane in cmux's Dock, on the right, that gathers what every
+chat needs the person to see. Its tools come from the MCP server `cmux-attention`.
+
+- In the same reply, `pin_item` every answer to a question of theirs (`kind: answer`) and every
+  decision you wait on (`kind: decision`, always with `options`). Reread a reply before sending it: a
+  question to them in it is a decision too. The pin has to make sense without the chat.
+- A tap on an option reaches you as their reply, such as `` `4 a ``: option a of decision 4.
+- Start a turn by clearing (`clear_items`) what their message settled. Leave the rest open.
+- Show visual work with `show_image`, `show_video`, `show_html` or `show_document` instead of
+  describing it, with `compare` for the version before. A new version passes `previous`.
+- No pins for progress reports. A chat with an open decision counts as waiting on the person, so it
+  is not listed as stale and `close` refuses it.
+
+`cmux-attention status` says where the pane is, `cmux-attention open` opens it, and
+`cmux-attention mode per-chat` makes it follow the selected chat. If a chat has no such tools, it
+started before the install: restart it. If `doctor` names an older plugin (pinned-answers,
+show-your-work), it does the same job: ask the person, then remove it with the command shown.
 
 ## Orchestration
 
@@ -210,7 +230,8 @@ cmux-sidebar stale orchestrator # the same, from any chat, for finished-looking 
 The repo is where this skill links to: `cd "$(cd ~/.claude/skills/cmux-sidebar && pwd -P)/.."`.
 
 1. `git pull --ff-only`, then a branch. Edit `sidebar.js`, not the installed copy.
-2. `node --test tests/` and `python3 -m unittest discover -s tests` pass.
+2. `node --test tests/` and `python3 -m unittest discover -s tests` pass, and for a change in `dock/`
+   the tests its README lists.
 3. Copy it to `~/.config/cmux/sidebars/try.js`, run `cmux sidebar validate try`, look at it, delete it.
 4. Update the README and this file where they describe what changed.
 5. **The repo is public.** No employer, client, project, chat or group names, no home paths, no

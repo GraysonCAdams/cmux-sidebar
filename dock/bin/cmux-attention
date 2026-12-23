@@ -1,0 +1,12 @@
+#!/bin/sh
+# Resolves its own folder through symlinks (~/.local/bin/cmux-attention links here).
+self=$0
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+# The Node that `cmux-sidebar install --dock` chose: a version manager can put an older one on PATH.
+node=$(cat "$HOME/.config/cmux-attention/node" 2>/dev/null)
+[ -x "$node" ] || node=$(command -v node || echo /opt/homebrew/bin/node)
+exec "$node" --no-warnings "$root/src/cli.ts" "$@"

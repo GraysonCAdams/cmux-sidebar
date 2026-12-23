@@ -41,3 +41,6 @@ No material from the BUSL-1.1 licensed parts of cmux (web/, workers/,
 services/ and cmux-tui/relays/) is included.
 
 This project is not affiliated with or endorsed by Manaflow, Inc.
+
+dock/ is a separate program under the MIT license, with its own LICENSE and
+NOTICE. It is not derived from cmux.

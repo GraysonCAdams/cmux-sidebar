@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ca-token" content="__TOKEN__">
+<meta name="color-scheme" content="dark">
+<title>Needs attention</title>
+<link rel="stylesheet" href="/static/app.css?v=__BUILD__">
+</head>
+<body>
+<header class="bar">
+  <h1 class="bar-title">Needs attention <span class="bar-count" id="count"></span></h1>
+  <div class="mode" role="radiogroup" aria-label="Pane mode">
+    <button type="button" role="radio" data-mode="shared" title="One pane for every chat, with a tab per chat">Shared</button>
+    <button type="button" role="radio" data-mode="per-chat" title="Only the chat you have open, following you between workspaces">Per chat</button>
+  </div>
+</header>
+<nav class="tabs" id="tabs" aria-label="Chats"></nav>
+<button type="button" class="above" id="above" hidden></button>
+<main id="main"></main>
+<div class="lightbox" id="lightbox" hidden>
+  <div class="lightbox-bar">
+    <span class="lightbox-name" id="lightbox-name"></span>
+    <button type="button" id="lightbox-scale">Actual pixels</button>
+    <button type="button" id="lightbox-close">Close <kbd>esc</kbd></button>
+  </div>
+  <div class="lightbox-stage" id="lightbox-stage"></div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/static/app.js?v=__BUILD__"></script>
+</body>
+</html>
