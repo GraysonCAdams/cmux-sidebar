@@ -245,4 +245,8 @@ The repo is where this skill links to: `cd "$(cd ~/.claude/skills/cmux-sidebar &
    then push with `CMUX_SIDEBAR_PICTURES_OK=1`. On a machine that cannot push, `git format-patch origin/main`
    makes a file to carry over.
 
+A tooltip is `Tip(() => text)` inside a view with a `hoverBackground`; `.help` does nothing in cmux.
+`cmux-sidebar-tips` draws it (`install --tips`; no tooltips at all usually means it lacks the
+Accessibility permission).
+
 `cmux-sidebar update` brings in what other machines published.

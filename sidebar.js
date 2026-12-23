@@ -115,11 +115,8 @@ const M = {
   // Personal: the wand after a group coordinator's name.
   coordinatorGlyphFontSize: 10,
   coordinatorGlyphSide: 13,
-  // Personal: a row due to be closed out, and the date it shows on hover.
+  // Personal: a row due to be closed out.
   dueOpacity: 0.45,
-  dueTipPaddingHorizontal: 5,
-  dueTipPaddingVertical: 1.5,
-  dueTipCornerRadius: 4,
   // Personal: the All and Active tabs above the rows.
   filterFontSize: 11,
   filterTabPaddingVertical: 4,
@@ -291,10 +288,9 @@ const C = {
   unseenFaint: DARK ? "#FFFFFF66" : "#00000059",
   // Personal: wash on a row whose agent waits on input (needsInput at 12%).
   needsInputTint: "#FAB00A1F",
-  // Personal: the All and Active tabs, and a due row's date on hover.
+  // Personal: the All and Active tabs.
   filterTrack: DARK ? "#FFFFFF0F" : "#0000000D",
   filterTab: DARK ? "#FFFFFF29" : "#FFFFFF",
-  dueTip: DARK ? "#403E3C" : "#E6E4D9",
   // Personal: the new-chat picker, on the same track and tab fills.
   pickerName: DARK ? "#FFFFFFEB" : "#000000EB",
   pickerDivider: DARK ? "#FFFFFF17" : "#00000017",
@@ -956,7 +952,7 @@ function dismissSummary(w) {
 
 // The note lines for one row: summary, then last, then any other keys.
 // Personal: `decisions` is drawn as the badge, not as a line; `agent` and
-// `orchestrated` are flags for the glyph and its color. The assignment is hover help.
+// `orchestrated` are flags for the glyph and its color. The assignment is the row's tooltip.
 function noteLines(w) {
   dismissTick();
   const notes = notesOf(w);
@@ -978,6 +974,21 @@ function homeShortened(path) {
 // own frame, such as filled badges. Padding falls inside the background.
 function Gap(width) {
   return Rectangle().fill("clear").frame({ width, height: 1 });
+}
+
+// Personal: a tooltip. The JS renderer has none (it ignores .help), and nothing
+// the sidebar draws can leave it. So the text is put here, unseen, and
+// cmux-sidebar-tips (tips/), a program of its own, reads it through Accessibility
+// and draws it in a window over everything. It is there only while the nearest
+// parent with a hoverBackground is hovered, which is how the helper knows whose tip
+// to show. TIP_MARK, an invisible character, is what it looks for.
+const TIP_MARK = "\u2063";
+function Tip(text) {
+  return Text(() => { const t = text(); return t ? TIP_MARK + t : ""; })
+    .font(1).color(C.noWash).lineLimit(1).frame({ width: 1, height: 1 }).showOnHover()
+    // The host ranks one-line text above other views, and a ZStack is only as big as its
+    // highest-ranked child: without this the row would be 1 pt high.
+    .layoutPriority(0);
 }
 
 // Personal: true while the chat's agent has highlighted it (the Needs
@@ -1356,41 +1367,10 @@ function workspaceRow(w, entry) {
     .paddingVertical(M.railVerticalInset)
     .marginLeading(M.railInset);
 
-  // Hover changes opacity. Only the ordinary row contributes height, so
-  // the summary can cover its text without moving the next workspace.
   const row = HStack({ spacing: 0, alignment: "top" }, [rail, details]).fixedSize("vertical");
   if (layout.due) row.opacity(() => (sel() ? 1 : M.dueOpacity));
-  // The renderer ignores .help, so a due row's date is a label shown on hover,
-  // left of the close button.
-  return (layout.due ? ZStack({ alignment: "trailing" }, [
-    row,
-    HStack({ spacing: 0 }, [
-      Text("Last active " + dayAndClock(layout.due)).font(M.detailFontSize).color(C.usageText)
-        .lineLimit(1).fixedSize("horizontal")
-        .paddingHorizontal(M.dueTipPaddingHorizontal).paddingVertical(M.dueTipPaddingVertical)
-        .background(C.dueTip).cornerRadius(M.dueTipCornerRadius),
-      Gap(M.rowPaddingTrailing + M.closeSide + 2),
-    ]).showOnHover(),
-  ]) : layout.assignment ? ZStack({}, [
-    row,
-    VStack({ spacing: 0 }, [
-      HStack({ spacing: 0 }, [
-        // Give even a one-word tip enough opaque space to cover the notes.
-        Rectangle().fill("clear").frame({
-          width: 1,
-          height: () => M.titleLineHeight + 8 + noteLines(w()).length * 15,
-        }),
-        Text(assignment).font(10.5).color("#F0F6F5")
-          .lineLimit(() => noteLines(w()).length ? 3 : 2),
-        Spacer({ minLength: 0 }),
-      ]).paddingHorizontal(5).paddingVertical(2)
-        .frame({ maxWidth: "infinity" })
-        .background("#213637").cornerRadius(5).fixedSize("vertical"),
-    ]).frame({ height: 0 })
-      .paddingLeading(M.railInset + M.railWidth + 3)
-      .paddingTrailing(M.rowPaddingTrailing + M.closeSide + 2)
-      .showOnHover(),
-  ]) : row)
+  const tip = layout.due ? () => "Last active " + dayAndClock(layout.due) : layout.assignment ? assignment : null;
+  return (tip ? ZStack({ alignment: "leading" }, [row, Tip(tip)]) : row)
     .cornerRadius(M.rowCornerRadius)
     .background(rowFill)
     .hoverBackground(rowFill)
@@ -1498,7 +1478,6 @@ function groupHeader(groupId) {
     Image("plus").font(M.headerPlusFontSize).weight("medium").color(C.secondary)
       .rotation(() => (picking() ? 45 : 0))
       .frame({ width: M.headerPlusFrame, height: M.headerPlusFrame })
-      .help("New chat in group")
       .showOnHover(() => !picking())
       .onTap(() => plusTapped(g())),
   ])
@@ -2266,12 +2245,13 @@ function claudeTile(a) {
   const refill = a.refill
     ? { text: "+" + a.refill.pct + "% " + (/^[A-Z][a-z]{2} \d/.test(a.refill.at) ? "" : "at ") + a.refill.at, color: C.refill }
     : null;
-  return usageTile([
+  const tile = usageTile([
     usageHead("claude", "Claude", a.combinedPct, false),
     HStack({ spacing: 0 }, [Gap(indent), usageBar(a.combinedPct, AGENT_COLORS.claude, M.usageBarHeight)]),
     fable,
     usageLine([active, refill], M.usageDetailFontSize, indent),
-  ], takesWash("claude", a.takes)).help("Active account " + a.label);
+  ], takesWash("claude", a.takes));
+  return ZStack({ alignment: "leading" }, [tile, Tip(() => "Active account " + a.label)]).hoverBackground(C.noWash);
 }
 
 // Codex's weekly percent and bar, then its reset and, at its 24-hour pace
@@ -2360,9 +2340,9 @@ function orchestratorRow() {
           .paddingHorizontal(M.headerUnreadPadH + 1)
           .paddingVertical(M.headerUnreadPadV)
           .background(() => sel() ? C.selectedBadgeFill : ORCHESTRATOR_TEAL)
-          .cornerRadius(8)
-          .help("Outstanding tasks"),
+          .cornerRadius(8),
       ])),
+      Tip(() => (outstanding() > 0 ? outstanding() + (outstanding() === 1 ? " task" : " tasks") + " outstanding" : "")),
       Spacer({ minLength: 0 }),
       If(() => titleBell(w()), () => Group([
         Image(() => glyphSymbol("needsInput") ?? "bell.fill").font(M.bellFontSize)
@@ -2419,7 +2399,6 @@ function orchestratorRow() {
       .paddingHorizontal(M.orchestratorMarginHorizontal)
       .paddingBottom(M.orchestratorMarginBottom)
       .frame({ maxWidth: "infinity" })
-      .help("Orchestrator: always first; it cannot be moved or unpinned")
       // A plain select on every click: Cmd and Shift never add it to the
       // multi-selection, so no bulk menu action reaches it.
       .onTap(() => handleRowClick(w(), null));

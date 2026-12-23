@@ -2,7 +2,7 @@
 """cmux-sidebar: installs the sidebar and the Needs attention pane, keeps cmux workspaces grouped and
 labelled, and lets the Claude chats of a group work under a coordinator.
 
-  cmux-sidebar install [--hooks] [--orchestrate] [--dock] [--skill-only] [--name NAME]
+  cmux-sidebar install [--hooks] [--orchestrate] [--dock] [--tips] [--skill-only] [--name NAME]
   cmux-sidebar update                      git pull, then install again
   cmux-sidebar uninstall [--name NAME]     take back what install added
   cmux-sidebar doctor                      say what is and is not set up
@@ -35,12 +35,13 @@ Run by other programs, not by hand:
 Group rules are this machine's own and stay out of the repo: ~/.config/cmux-sidebar/groups.json
 (see skill/groups.example.json). Without that file a workspace is grouped by its git repo.
 Standard library only; runs on the Python 3.9 that macOS ships with its developer tools. The pane
-(dock/) runs on Node.
+(dock/) runs on Node, and the tooltips (tips/) are Swift, compiled at install.
 """
 import argparse
 import fcntl
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import plistlib
@@ -78,6 +79,11 @@ SENT = STATE / "sent.json"         # messages not yet known to be delivered
 INSTALLED = STATE / "sidebar"      # name of the sidebar `build` writes; there after install --orchestrate
 LABEL = "com.cmux-sidebar.build"
 AGENT = HOME / "Library/LaunchAgents" / (LABEL + ".plist")
+TIPS = REPO / "tips/main.swift"     # draws the sidebar's tooltips, which cmux cannot
+TIPS_BIN = HOME / ".local/libexec/cmux-sidebar-tips"
+TIPS_BUILT = STATE / "tips-built"  # hash of the source TIPS_BIN was compiled from
+TIPS_LABEL = "com.cmux-sidebar.tips"
+TIPS_AGENT = HOME / "Library/LaunchAgents" / (TIPS_LABEL + ".plist")
 MARKER = re.compile(r"^const WIDGET_STATE = .*; // @widget-state$", re.M)
 STALE = 2 * 3600    # idle this long, a chat looks finished
 RECENT = 10 * 60    # the sidebar's Active tab keeps a chat this long
@@ -987,27 +993,60 @@ def launchctl(*args):
     return subprocess.run([os.environ.get("CMUX_SIDEBAR_LAUNCHCTL", "/bin/launchctl"), *args], capture_output=True, text=True)
 
 
-def agent_loaded():
-    return launchctl("print", "gui/%d/%s" % (os.getuid(), LABEL)).returncode == 0
+def agent_loaded(label=LABEL):
+    return launchctl("print", "gui/%d/%s" % (os.getuid(), label)).returncode == 0
 
 
-def load_agent():
-    """Runs `build` every minute, which is how dimmed rows and the Active tab follow the clock."""
-    plist = plistlib.dumps({"Label": LABEL, "ProgramArguments": [shutil.which("python3") or sys.executable, str(LINK), "build"],
-                            "StartInterval": 60, "RunAtLoad": True, "ProcessType": "Background",
-                            "StandardOutPath": str(STATE / "build.log"), "StandardErrorPath": str(STATE / "build.log")})
-    if AGENT.exists() and AGENT.read_bytes() == plist and agent_loaded():
-        print("agent    already loaded")
+def load_agent(label, path, settings, fresh=False):
+    """Has launchd run a program, and restarts it when its settings changed or it is a `fresh` build."""
+    plist = plistlib.dumps({"Label": label, "RunAtLoad": True, **settings})
+    if not fresh and path.exists() and path.read_bytes() == plist and agent_loaded(label):
+        print("agent    %s already loaded" % label)
         return
-    launchctl("bootout", "gui/%d/%s" % (os.getuid(), LABEL))
-    write(AGENT, plist.decode())
+    launchctl("bootout", "gui/%d/%s" % (os.getuid(), label))
+    write(path, plist.decode())
     for _ in range(10):  # launchd refuses a label it is still taking down
-        r = launchctl("bootstrap", "gui/%d" % os.getuid(), str(AGENT))
+        r = launchctl("bootstrap", "gui/%d" % os.getuid(), str(path))
         if r.returncode == 0:
-            print("agent    %s loaded" % LABEL)
+            print("agent    %s loaded" % label)
             return
         time.sleep(0.5)
-    sys.exit("cmux-sidebar: launchd did not take %s: %s" % (AGENT, r.stderr.strip()))
+    sys.exit("cmux-sidebar: launchd did not take %s: %s" % (path, r.stderr.strip()))
+
+
+def unload_agent(label, path):
+    if path.exists():
+        launchctl("bootout", "gui/%d/%s" % (os.getuid(), label))
+        path.unlink()
+        print("removed  %s" % path)
+
+
+def load_build_agent():
+    """Runs `build` every minute, which is how dimmed rows and the Active tab follow the clock."""
+    load_agent(LABEL, AGENT, {"ProgramArguments": [shutil.which("python3") or sys.executable, str(LINK), "build"],
+                              "StartInterval": 60, "ProcessType": "Background",
+                              "StandardOutPath": str(STATE / "build.log"), "StandardErrorPath": str(STATE / "build.log")})
+
+
+def install_tips():
+    """Compiled only when its source changed: macOS ties the Accessibility permission to the exact build."""
+    source = hashlib.sha256(TIPS.read_bytes()).hexdigest()
+    fresh = not TIPS_BIN.exists() or read_text(TIPS_BUILT) != source
+    if fresh:
+        swiftc = os.environ.get("CMUX_SIDEBAR_SWIFTC") or shutil.which("swiftc")
+        if swiftc is None:
+            sys.exit("cmux-sidebar: the tooltips need Apple's developer tools (xcode-select --install), so they are not installed")
+        TIPS_BIN.parent.mkdir(parents=True, exist_ok=True)
+        new = TIPS_BIN.with_name(TIPS_BIN.name + ".new")
+        r = subprocess.run([swiftc, "-O", "-swift-version", "5", str(TIPS), "-o", str(new)], capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit("cmux-sidebar: the tooltips did not compile, so they are not installed:\n%s" % r.stderr.strip())
+        new.replace(TIPS_BIN)
+        write(TIPS_BUILT, source + "\n")
+    load_agent(TIPS_LABEL, TIPS_AGENT, {"ProgramArguments": [str(TIPS_BIN)], "KeepAlive": True, "ProcessType": "Interactive"}, fresh)
+    if fresh:
+        print("tips     macOS asks once: allow cmux-sidebar-tips in System Settings > Privacy & Security > Accessibility.\n"
+              "         If it is listed there from before and no tooltip shows, remove it with - and allow it again")
 
 
 def dock_linked():
@@ -1105,10 +1144,12 @@ def plain(text):
     return MARKER.sub("const WIDGET_STATE = null; // @widget-state", text)
 
 
-def install(name, with_hooks, orchestrate, dock, skill_only):
+def install(name, with_hooks, orchestrate, dock, tips, skill_only):
     link(HOME / ".claude/skills/cmux-sidebar", SKILL)
     link(LINK, Path(__file__).resolve())
     guard_pushes()
+    if tips or TIPS_AGENT.exists():
+        install_tips()
     if skill_only:
         return
     target = sidebar_file(name)
@@ -1134,7 +1175,7 @@ def install(name, with_hooks, orchestrate, dock, skill_only):
     if with_hooks or dock:
         add_hooks(sidebar_hooks(EVENTS + (("SessionEnd",) if orchestrate else ())) + (dock_hooks() if dock else []))
     if orchestrate:
-        load_agent()
+        load_build_agent()
     if dock:
         install_dock()
     print("\nShow it with:  cmux sidebar select %s" % name)
@@ -1144,10 +1185,12 @@ def uninstall(name):
     """Takes back what install added. groups.json, local.md, and the groups' boards and logs stay."""
     if INSTALLED.exists():
         name = INSTALLED.read_text()
-    if AGENT.exists():
-        launchctl("bootout", "gui/%d/%s" % (os.getuid(), LABEL))
-        AGENT.unlink()
-        print("removed  %s" % AGENT)
+    unload_agent(LABEL, AGENT)
+    unload_agent(TIPS_LABEL, TIPS_AGENT)
+    if TIPS_BIN.exists():
+        TIPS_BIN.unlink()
+        print("removed  %s  (its entry under Accessibility in System Settings can go too)" % TIPS_BIN)
+    TIPS_BUILT.unlink(missing_ok=True)
     remove_hooks()
     uninstall_dock()
     uncarry()
@@ -1192,6 +1235,9 @@ def doctor():
         say(dock_server() is not None, "the pane's tools given to Claude Code", "cmux-sidebar install --dock")
         say((cmux_json("browser", "status", "--json") or {}).get("enabled") is not False, "cmux's browser on, which the pane needs", "cmux browser enable")
         say(not old_plugins(), "no older plugin doing the pane's job", "claude plugin uninstall " + " ".join(old_plugins()))
+    say(TIPS_AGENT.exists(), "tooltips installed", "optional: cmux-sidebar install --tips")
+    if TIPS_AGENT.exists():
+        say(agent_loaded(TIPS_LABEL) and read_text(TIPS_BUILT) == hashlib.sha256(TIPS.read_bytes()).hexdigest(), "tooltips running and current", "cmux-sidebar install --tips")
     if not INSTALLED.exists():
         say(False, "chats recorded, coordinators", "optional: cmux-sidebar install --orchestrate")
         return
@@ -1358,6 +1404,7 @@ def main():
     a.add_argument("--hooks", action="store_true")
     a.add_argument("--orchestrate", action="store_true", help="record chats, run coordinators; includes --hooks")
     a.add_argument("--dock", action="store_true", help="the Needs attention pane; includes --hooks, needs Node")
+    a.add_argument("--tips", action="store_true", help="tooltips in the sidebar; needs Apple's developer tools and the Accessibility permission")
     a.add_argument("--skill-only", action="store_true")
     a.add_argument("--name", default="custom")
     for cmd in ("update", "uninstall"):
@@ -1404,7 +1451,7 @@ def main():
     a.add_argument("url")
     o = p.parse_args()
     if o.cmd == "install":
-        install(o.name, o.hooks, o.orchestrate, o.dock, o.skill_only)
+        install(o.name, o.hooks, o.orchestrate, o.dock, o.tips, o.skill_only)
     elif o.cmd == "update":
         subprocess.run(["git", "-C", str(REPO), "pull", "--ff-only"], check=True)
         # The pulled version installs itself, under the name `build` writes to if there is one.

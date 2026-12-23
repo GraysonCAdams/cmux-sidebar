@@ -1,6 +1,7 @@
 """skill/scripts/cmux-sidebar against a stand-in cmux and a temporary home folder."""
 import json
 import os
+import plistlib
 import shlex
 import shutil
 import subprocess
@@ -93,7 +94,7 @@ class Case(unittest.TestCase):
         tool is in. Never run `install` or `uninstall` from here: a worktree shares its hooks with the real clone."""
         d = self.home / "clone"
         subprocess.run(["git", "clone", "-q", str(REPO), str(d)], check=True)
-        for name in ("skill", "dock", "sidebar.js"):
+        for name in ("skill", "dock", "tips", "sidebar.js"):
             if (REPO / name).is_dir():
                 shutil.copytree(REPO / name, d / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules"))
             else:
@@ -996,6 +997,36 @@ class Installing(Case):
             self.assertFalse(gone.exists() or gone.is_symlink(), gone)
         self.assertTrue(board.exists() and (self.home / ".config/cmux-sidebar/groups.json").exists())
         self.assertNotIn("removed", self.run_tool("uninstall", tool=tool).stdout)  # nothing left that is ours
+
+    def test_tips_compile_once_restart_when_new_and_go_with_uninstall(self):
+        d, tool = self.clone()
+        swiftc = self.home / "swiftc"
+        swiftc.write_text('#!/bin/sh\necho built >> "$HOME/swiftc.log"\nfor out; do :; done\n[ -e "$HOME/broken" ] && { echo "no such module" >&2; exit 1; }\necho program > "$out"\n')
+        swiftc.chmod(0o755)
+        self.env["CMUX_SIDEBAR_SWIFTC"] = str(swiftc)
+        agent, program = self.home / "Library/LaunchAgents/com.cmux-sidebar.tips.plist", self.home / ".local/libexec/cmux-sidebar-tips"
+        built = lambda: (self.home / "swiftc.log").read_text().count("built")
+        starts = lambda: (self.home / "launchctl.log").read_text().count("bootstrap")
+        self.run_tool("install", tool=tool)
+        self.assertFalse(agent.exists())
+        self.assertIn("Accessibility", self.run_tool("install", "--skill-only", "--tips", tool=tool).stdout)
+        self.assertEqual(plistlib.loads(agent.read_bytes())["ProgramArguments"], [str(program)])
+        self.assertEqual((built(), starts()), (1, 1))
+        # `update` installs without the flag: the tips stay, and an unchanged source keeps its build and its permission.
+        self.assertNotIn("Accessibility", self.run_tool("install", tool=tool).stdout)
+        self.assertEqual((built(), starts()), (1, 1))
+        self.assertIn("ok   tooltips running and current", self.run_tool("doctor", tool=tool).stdout)
+        source = d / "tips/main.swift"
+        source.write_text(source.read_text() + "// new\n")
+        self.assertIn("no   tooltips running and current", self.run_tool("doctor", tool=tool).stdout)
+        (self.home / "broken").touch()
+        self.assertIn("no such module", self.run_tool("install", ok=False, tool=tool).stderr)
+        self.assertEqual(program.read_text(), "program\n")  # the old one still runs
+        (self.home / "broken").unlink()
+        self.run_tool("install", tool=tool)
+        self.assertEqual((built(), starts()), (3, 2))
+        self.run_tool("uninstall", tool=tool)
+        self.assertFalse(agent.exists() or program.exists())
 
 
 if __name__ == "__main__":

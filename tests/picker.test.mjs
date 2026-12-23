@@ -620,3 +620,31 @@ test("the search and a group's picker replace each other", () => {
   assert.deepEqual([!!h.panel(), !!h.tappable("Active")], [false, false]);
   assert.ok(groupKeys(h).includes("h:g1"));
 });
+
+// --- tooltips
+const note = (o) => ({ progress: { label: "notes:" + Object.entries(o).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&") } });
+const tips = (h) => h.walk().filter((n) => n.props.text?.startsWith("\u2063")).map((n) => n.props.text.slice(1));
+
+test("a managed row, a dimmed row, the Claude tile and the orchestrator carry their tips, unseen", () => {
+  const due = NOW - 3 * 3600;
+  const h = new Host({ state: { ...STATE(), due: { "w-three": due }, account: { label: "work", combinedPct: 40, weeklyPct: 40 } } });
+  assert.equal(tips(h).length, 2);
+  assert.ok(tips(h).includes("Active account work"));
+  assert.ok(tips(h).some((t) => /^Last active [A-Z][a-z]{2} \d+, \d+:\d\d [AP]M$/.test(t)));
+  const chats = (assignment) => [
+    { id: "top", title: "orchestrator", description: "Outstanding: 3" },
+    { id: "a1", title: "App", group: "g1" }, { id: "w-one", title: "app-tracing", group: "g1", ...note({ orchestrated: "1", assignment }) }];
+  h.data({ workspaces: chats("Trace the slow start") });
+  assert.deepEqual(tips(h).sort(), ["3 tasks outstanding", "Active account work", "Trace the slow start"]);
+  h.data({ workspaces: chats("Trace the slow stop") });
+  assert.ok(tips(h).includes("Trace the slow stop"));
+  const carriers = h.walk().filter((n) => n.props.text?.startsWith("\u2063"));
+  for (const n of carriers) {
+    assert.deepEqual([n.props.color, n.props.showOnHover, n.props.width, n.props.height, n.props.layoutPriority], ["#00000000", true, 1, 1, 0]);
+    // The nearest parent that tracks the pointer decides when it is there.
+    const parent = (id) => h.walk().find((m) => m.children.includes(id));
+    let up = parent(n.id);
+    while (up && !up.props.hoverBackground) up = parent(up.id);
+    assert.ok(up, "nothing tracks the pointer for " + n.props.text);
+  }
+});
