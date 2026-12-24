@@ -73,13 +73,15 @@ final class Sidebar {
     }
 
     /// The hovered row's tip. Only a hovered row has one in the tree, so of several (a row
-    /// fading out as the next lights up) the nearest is the pointer's.
+    /// fading out as the next lights up) the nearest is the pointer's. In cmux's own window a
+    /// tip's frame can be null (at infinity, no size). Such a tip counts as the pointer's: its
+    /// place in the list says nothing, since Accessibility sorts the list by position.
     func tip(at point: CGPoint) -> (element: AXUIElement, text: String)? {
         guard let area = area(at: point) else { return nil }
         var best: (element: AXUIElement, text: String, far: CGFloat)?
         for c in Self.children(area) {
             guard let l = Self.look(c), let t = l.text, t.first == mark, t.count > 1 else { continue }
-            let far = abs(l.frame.midY - point.y)
+            let far = l.frame.isNull ? 0 : abs(l.frame.midY - point.y)
             if far < 80, far < best?.far ?? .infinity { best = (c, String(t.dropFirst()), far) }
         }
         return best.map { ($0.element, $0.text) }
