@@ -574,12 +574,12 @@ function toggleCollapse(g) {
 // --- due rows and the All / Active filter (personal) --------------------------------
 // From cmux-sidebar-build: `due`, the last activity by workspace id of rows a
 // coordinator may close out (`coord stale`, less those with open pins), and
-// `recent`, rows with a chat at work or active in the last 10 minutes. A build
-// can be a minute old, so cmux's live state is read first.
+// `recent`, the rows the build counts as active, which may be every row whose
+// chat runs. A build can be a minute old, so cmux's live state is read first.
 const live = (w) => (w?.agents ?? []).some((a) => a.status === "working" || a.status === "needs_input");
 const dueSince = (w) => (w && !live(w) && !decisionsOf(w) ? widget("due")?.[w.id] ?? 0 : 0);
-// Active: at work, active in the last 10 minutes, or waiting on Grayson for an
-// answer (the bell) or a decision (an open pin).
+// Active: at work, counted as active by the build, or waiting on the person for
+// an answer (the bell) or a decision (an open pin).
 const isActiveChat = (w) => live(w) || decisionsOf(w) > 0 || (widget("recent") ?? []).includes(w?.id);
 
 // A tap this load, else the saved choice in the widget state: a reload of this
