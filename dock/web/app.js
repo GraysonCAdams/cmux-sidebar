@@ -9,6 +9,7 @@
 
 import { marked } from '/vendor/marked.js'
 import DOMPurify from '/vendor/purify.js'
+import { mayBeSlip, traceOf } from './clicks.js'
 
 const TOKEN = document.querySelector('meta[name="ca-token"]').content
 const params = new URLSearchParams(location.search)
@@ -228,25 +229,45 @@ async function replyAs(chat, pin) {
 
 // ---- a decision's options: a tap sends "<ref> <key>" into the chat as the person's reply
 
-/** Sends the reply and takes the card off at once; it comes back if the send fails. */
-async function say(chat, pin, text) {
+/** Sends the reply and takes the card off at once; it comes back if the send fails. `trace` is how the click was made. */
+async function say(chat, pin, text, trace) {
   if (chat.ended) { toast(`${chat.title} has ended; nothing sent`); return false }
   let r = null
   const ok = await optimistic([`p:${chat.key}:${pin.id}`], async () => {
-    r = await api('/api/say', { chat: chat.key, pin: pin.id, text })
+    r = await api('/api/say', { chat: chat.key, pin: pin.id, text, trace })
     return r?.ok === true
   }, () => `Not sent: ${r?.reason ?? 'the viewer did not answer'}`)
   if (ok) toast(`Sent ${r.sent} to ${chat.title}`)
   return ok
 }
 
+/** A click that may be a slip asks here first, in place of its row. Nothing is sent until "Yes". */
+function askFirst(chat, pin, o, row, trace) {
+  const yes = h('button', { class: 'btn', type: 'button', disabled: true, onclick: () => say(chat, pin, o.key, { ...trace, asked: true }) }, 'Yes, send it')
+  const back = () => check.replaceWith(row)
+  const check = h('div', { class: 'option-check', role: 'group', onkeydown: e => { if (e.key === 'Escape') back() } },
+    h('p', {}, 'Did you mean to pick ', h('b', {}, o.label), '?'),
+    h('div', { class: 'option-check-actions' }, h('button', { class: 'btn quiet', type: 'button', onclick: back }, 'No, go back'), yes))
+  row.replaceWith(check)
+  // The second half of a double click must not answer the question.
+  setTimeout(() => { yes.disabled = chat.ended }, 400)
+}
+
 function optionRows(chat, pin) {
   const box = h('div', { class: 'options' })
+  const drawnAt = performance.now()
   for (const o of pin.options ?? []) {
     box.append(h('button', {
       class: `option${o.recommended ? ' is-rec' : ''}`, type: 'button', disabled: chat.ended,
       title: chat.ended ? 'This chat has ended' : `Send ${pin.ref} ${o.key}`,
-      onclick: async e => { const b = e.currentTarget; b.disabled = true; await say(chat, pin, o.key); b.disabled = chat.ended },
+      onclick: async e => {
+        const b = e.currentTarget
+        const trace = traceOf(b, drawnAt)
+        if (mayBeSlip(trace)) return askFirst(chat, pin, o, b, trace)
+        b.disabled = true
+        await say(chat, pin, o.key, trace)
+        b.disabled = chat.ended
+      },
     },
     h('span', { class: 'option-key' }, o.key),
     h('span', { class: 'option-text' },

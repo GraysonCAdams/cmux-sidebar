@@ -105,6 +105,10 @@ What it shows:
   sidebar, a decision or a highlighted item, stays in the pane even while you look at the chat.
 - **Reply as** on a card brings its chat's tab to the front and types `<ref> ` (`#A63 `) into
   the chat's message box without sending, for you to finish (`cmux send` without Enter). If the chat cannot take it, the ref is copied instead.
+- **Accidental clicks.** A mouse click less than 0.3 s after the pointer reached an option may be a
+  slip, so the row asks "Did you mean to pick ...?" and sends nothing until "Yes, send it"
+  (`web/clicks.js`). How each option was clicked is kept in `clicks.jsonl` in the state folder,
+  on this machine only.
 - **Options.** A decision's answers are rows under its body: the key, the label in bold, a
   line of detail and a "recommended" tag. A tap types `<ref> <key>` (`` `4 a ``) into the chat
   and sends it, as if you had typed it; the "other..." field sends `<ref> <your text>`. A toast

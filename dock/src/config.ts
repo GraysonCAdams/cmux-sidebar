@@ -17,6 +17,8 @@ export const PORT = Number(env.CMUX_ATTENTION_PORT ?? 47380)
 export const HOST = '127.0.0.1'
 export const BASE_URL = `http://${HOST}:${PORT}`
 export const LOG_FILE = join(STATE_DIR, 'viewer.log')
+/** One line per answer clicked in the pane: how the pointer came to it. */
+export const CLICKS_FILE = join(STATE_DIR, 'clicks.jsonl')
 /** The viewer's shared secret for requests that change state (see server.ts). */
 export const TOKEN_FILE = join(STATE_DIR, 'token')
 

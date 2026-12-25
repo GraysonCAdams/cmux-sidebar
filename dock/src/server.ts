@@ -9,7 +9,7 @@
 // server never answers, nor reach it through a rebound DNS name.
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createReadStream, existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, createReadStream, existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { basename, dirname, extname, join, normalize, resolve, sep, isAbsolute } from 'node:path'
@@ -18,7 +18,7 @@ import {
   addPin, addShow, decisionCount, dismissShows, endTurn, isBehind, isPaneWanted, labelOf, openNote, openShows, ordered, refNote, refOf, refsIn,
   isOnScreen, isReadable, linkOf, markSeen, relateShow, removePins, setHighlight, startStep, startTurn, summary, viewedNote,
 } from './board.ts'
-import { BASE_URL, CHATS_DIR, HOST, MEDIA_DIR, PORT, STATE_DIR, TOKEN_FILE, readConfig, readToken, writeConfig } from './config.ts'
+import { BASE_URL, CHATS_DIR, CLICKS_FILE, HOST, MEDIA_DIR, PORT, STATE_DIR, TOKEN_FILE, readConfig, readToken, writeConfig } from './config.ts'
 import { agentAbove, attachedSockets, browse, closeSurface, docksShowing, dtachNameOf, endReview, focusChat, hideDock, isCmuxFront, readScreen, showDock, isAlive, isBrowserEnabled, openDock, panesAt, publishSidebar, sayToChat, selectWorkspace, tree, viewerOf, workspaceOf, workspaceTitle } from './cmux.ts'
 import { cleanOptions, parseOptions } from './options.ts'
 import { ACCEPTS, accepts, contentType, documentFormat, pngSize } from './media.ts'
@@ -422,7 +422,7 @@ export class Viewer {
    * removes the pin (the pane took the card off at the tap); a refused one
    * leaves it, and the pane puts the card back.
    */
-  async say(key: string, pinId: string, text: string): Promise<{ ok: boolean; sent?: string; reason?: string }> {
+  async say(key: string, pinId: string, text: string, trace?: unknown): Promise<{ ok: boolean; sent?: string; reason?: string }> {
     const c = this.store.get(key)
     const p = c?.pins.find(x => x.id === pinId)
     if (c === undefined || p === undefined) return { ok: false, reason: 'that item is no longer open' }
@@ -431,7 +431,9 @@ export class Viewer {
     if (c.endedAt !== undefined || c.agentPid === undefined || !isAlive(c.agentPid)) return { ok: false, reason: 'the chat has ended' }
     const message = `${refOf(p)} ${said}`
     const r = await sayToChat(c.agentPid, message)
-    log(`say to ${c.key}: ${message} -> ${r.ok ? r.via : r.reason}`)
+    // The question goes in too: once answered the pin is gone, and "`4 a" alone says nothing.
+    log(`say to ${c.key}: ${message} (${p.topic}: ${p.question}) -> ${r.ok ? r.via : r.reason}`)
+    if (trace !== undefined) noteClick({ at: new Date().toISOString(), chat: c.key, topic: p.topic, sent: message, trace })
     if (!r.ok) return { ok: false, reason: r.reason }
     this.ack(key, [pinId])
     return { ok: true, sent: message }
@@ -547,7 +549,7 @@ export class Viewer {
       }
       return json(res, { ok: true })
     }
-    if (p === '/api/say') return json(res, await this.say(str(body.chat), str(body.pin), str(body.text)))
+    if (p === '/api/say') return json(res, await this.say(str(body.chat), str(body.pin), str(body.text), body.trace))
     if (p === '/api/draft') return json(res, await this.draft(str(body.chat), str(body.pin)))
     if (p === '/api/view') {
       this.view(str(body.chat), typeof body.id === 'string' ? body.id : null)
@@ -718,6 +720,11 @@ export class Viewer {
     const which = url(req).searchParams.get('side') === 'before' && s.compare !== undefined ? s.compare : s.media
     sendFile(req, res, safeJoin(dirname(which.path), rest.map(decodeURIComponent).join('/')))
   }
+}
+
+/** Keeps how an answer was clicked, on this machine only. A note that cannot be written never stops the answer. */
+function noteClick(entry: Record<string, unknown>): void {
+  try { appendFileSync(CLICKS_FILE, `${JSON.stringify(entry)}\n`) } catch { /* only a note */ }
 }
 
 function log(line: string): void {
