@@ -97,6 +97,13 @@ export class Store {
     this.pidToKey.set(pid, key)
   }
 
+  /** Marks every chat whose agent process is gone as ended, and returns those chats. */
+  endDead(isAlive: (pid: number) => boolean, now = Date.now()): Chat[] {
+    const dead = [...this.chats.values()].filter(c => c.endedAt === undefined && c.agentPid !== undefined && !isAlive(c.agentPid))
+    for (const c of dead) this.update(c.key, x => ({ ...x, endedAt: now }))
+    return dead
+  }
+
   /** Keeps a copy of a file the agent showed (an APFS clone where it can), so a later rm in /tmp loses nothing. */
   keep(key: string, path: string, tag: string): string {
     const dir = mediaDirOf(this.mediaDir, key)
@@ -113,16 +120,16 @@ export class Store {
   }
 
   /**
-   * The chats a pane lists. Shared mode lists every chat with an open item or
-   * a highlight, and every chat still running that showed something in the last day; a
-   * chat that never used the pane gets no tab. Per-chat mode lists one. Most
-   * recent first.
+   * The chats a pane lists. Shared mode lists every running chat with an open item, a
+   * highlight, or something shown in the last day; a chat that never used the pane gets no
+   * tab. Per-chat mode lists one. Most recent first. A chat that has ended is not listed: it
+   * cannot take an answer. Its record stays, so a resumed chat brings its cards back.
    */
   visible(now = Date.now(), only?: string): Chat[] {
-    const all = [...this.chats.values()]
+    const all = [...this.chats.values()].filter(c => c.endedAt === undefined)
     const picked = only !== undefined
       ? all.filter(c => c.key === only)
-      : all.filter(c => c.pins.length > 0 || (c.highlight !== undefined && c.endedAt === undefined) || (c.shows.length > 0 && c.endedAt === undefined && now - c.updatedAt < IDLE_HIDE_MS))
+      : all.filter(c => c.pins.length > 0 || c.highlight !== undefined || (c.shows.length > 0 && now - c.updatedAt < IDLE_HIDE_MS))
     return picked.sort((a, b) => b.updatedAt - a.updatedAt)
   }
 }

@@ -164,7 +164,23 @@ test('store: shared mode lists every chat with something open, per-chat mode lis
   assert.deepEqual(new Set(s.visible().map(c => c.key)), new Set([a.key, b.key]))
   assert.deepEqual(s.visible(Date.now(), b.key).map(c => c.key), [b.key])
   s.update(b.key, x => ({ ...x, endedAt: Date.now() }))
-  assert.deepEqual(s.visible().map(c => c.key), [a.key], 'an ended chat with nothing open drops out')
+  assert.deepEqual(s.visible().map(c => c.key), [a.key], 'an ended chat with shown work drops out')
+})
+
+test('store: a chat whose process is gone leaves the pane with its open decision, and comes back when it resumes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ca-store-'))
+  const s = new Store(join(dir, 'chats'), join(dir, 'media'))
+  const live = s.ensure('claude', 'live', { agentPid: 1 })
+  const gone = s.ensure('claude', 'gone', { agentPid: 2 })
+  const unknown = s.ensure('codex', 'no-pid')
+  for (const c of [live, gone, unknown]) s.update(c.key, x => addPin(x, pin('decision', 'pick one')))
+  assert.equal(s.visible().length, 3)
+  assert.deepEqual(s.endDead(pid => pid !== 2).map(c => c.key), [gone.key])
+  assert.deepEqual(new Set(s.visible().map(c => c.key)), new Set([live.key, unknown.key]))
+  assert.deepEqual(s.visible(Date.now(), gone.key), [], 'per-chat mode does not list it either')
+  assert.deepEqual(s.endDead(pid => pid !== 2), [], 'it ends once')
+  s.update(gone.key, x => ({ ...x, agentPid: 3, endedAt: undefined }))
+  assert.deepEqual(s.visible(Date.now(), gone.key)[0]?.pins.map(p => p.topic), ['pick one'])
 })
 
 test('store: a /clear rebinding a Claude pid ends the old chat', () => {

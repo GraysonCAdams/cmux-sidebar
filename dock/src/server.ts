@@ -114,8 +114,30 @@ export class Viewer {
 
   // ---- after every change
 
-  private async changed(key: string, opts: { shown?: boolean } = {}): Promise<string | null> {
+  /** Tells every open pane to read the state again. */
+  private announce(): void {
     for (const res of this.clients) res.write(`event: v\ndata: ${this.store.version}\n\n`)
+  }
+
+  /**
+   * Takes chats whose agent process is gone out of the pane, and their count off the sidebar
+   * row, unless a running chat has that row now.
+   */
+  private async dropEnded(): Promise<void> {
+    const dead = this.store.endDead(isAlive)
+    if (dead.length === 0) return
+    this.announce()
+    const rows = new Set(this.store.visible().map(c => c.workspaceId))
+    for (const c of dead) {
+      if (c.workspaceId === undefined || rows.has(c.workspaceId) || (decisionCount(c) === 0 && c.highlight === undefined)) continue
+      log(`${c.key} has ended: its items leave the pane`)
+      this.published.delete(c.key)
+      await publishSidebar(c.workspaceId, 0, '')
+    }
+  }
+
+  private async changed(key: string, opts: { shown?: boolean } = {}): Promise<string | null> {
+    this.announce()
     const c = this.store.get(key)
     if (c === undefined) return null
     void this.reviewed(c)
@@ -468,6 +490,7 @@ export class Viewer {
       for (const res of this.clients) res.write(': keepalive\n\n')
     }, 25_000).unref()
     setInterval(() => { void this.followFocus() }, 1000).unref()
+    setInterval(() => { void this.dropEnded() }, 2000).unref()
     return new Promise((ok, fail) => {
       server.once('error', fail)
       server.listen(PORT, HOST, () => ok())

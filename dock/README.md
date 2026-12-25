@@ -109,10 +109,10 @@ What it shows:
   line of detail and a "recommended" tag. A tap types `<ref> <key>` (`` `4 a ``) into the chat
   and sends it, as if you had typed it; the "other..." field sends `<ref> <your text>`. A toast
   says what was sent; the card leaves the pane at the tap and the pin is removed once the reply is delivered; a refused send puts the card back. Ack, Clear and Clear all also act at the tap and undo on failure. It goes through `cmux send`,
-  which refuses over a draft (a chat under dtach needs a `chat-say NAME TEXT` command of your own). A chat that has ended gets nothing, and its rows are greyed. Pins
+  which refuses over a draft (a chat under dtach needs a `chat-say NAME TEXT` command of your own). A chat that has ended leaves the pane with its cards within a few seconds (they come back if it is resumed). Pins
   without `options` have them read from the body: `(a) ...`, `- **A:** ...`,
   `**(a) Yes.** ...`, `A (recommended): ...`.
-- Shown work from every chat in one workspace (a Codex chat and its Claude tag-ins) counts as one
+- Shown work from every running chat in one workspace (a Codex chat and its Claude tag-ins) counts as one
   set: a file whose exact bytes were shown there in the last day is recorded but not shown again,
   and a new version (same file name or title, other bytes) replaces the open card it revises.
   A revision of a card already cleared still shows once, as a new card.
