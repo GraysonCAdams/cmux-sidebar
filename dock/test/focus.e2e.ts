@@ -68,6 +68,7 @@ try {
   await tool('chat-c', 'show_image', { path: png, title: 'dup image' })
   await p.waitForFunction(() => document.body.innerText.includes('dup answer') && document.body.innerText.includes('dup image'))
   const dupCard = p.locator('article.answer', { hasText: 'dup answer' })
+  if (!(await dupCard.getAttribute('class'))?.includes('is-open')) await dupCard.locator('.card-head').click()
   check(await dupCard.locator('.shown-link').count() === 1 && await dupCard.locator('img').count() === 0, 'a pin whose image is shown links to the shown card instead of repeating it')
   await p.locator('article.shown', { hasText: 'dup image' }).getByRole('button', { name: 'Clear', exact: true }).click()
   await p.waitForTimeout(800)

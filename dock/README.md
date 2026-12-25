@@ -95,7 +95,9 @@ What it shows:
 - **Decisions** then **Answers**, each a card with its label exactly as you type it
   (`` `2 ``, `#A1`; click it to copy), topic, time, the question, the markdown body and an
   optional image. Ack clears it. An answer still the latest reply in the chat says "in chat".
-  The oldest decision behind later output starts open.
+  In one chat's tab the oldest decision behind later output starts open. On All only the newest
+  item does, and a card with an unsent reply, so the rest stay in view as rows. A card being read
+  stays open when something newer arrives.
 - **Answers stay** until you Ack them, reply to them, or a newer answer on the same topic or question
   takes their place. News from a background job or another chat does not count as a message of
   yours, so it neither ages an answer nor asks the agent to clear one.

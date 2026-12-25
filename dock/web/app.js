@@ -149,9 +149,27 @@ function defaultOpen(chat) {
   return (d ?? behind[behind.length - 1] ?? chat.pins[chat.pins.length - 1])?.id ?? null
 }
 
+const listsAll = () => !ONLY && !perChat() && selected === ALL
+
+/**
+ * With every chat listed, the one card that opens by itself: the newest item. One per chat would
+ * push the others out of view. It changes only while the pane is left at the top, so a card being
+ * read does not fold when another chat pins something, or once it is gone.
+ */
+let autoOpen = null
+function chooseOpen(chats, holding) {
+  const pins = chats.flatMap(c => c.pins.filter(p => !gone.has(`p:${c.key}:${p.id}`)).map(p => ({ key: `${c.key}:${p.id}`, at: p.at })))
+  if (holding && pins.some(p => p.key === autoOpen)) return
+  autoOpen = pins.reduce((a, b) => (a === null || b.at > a.at ? b : a), null)?.key ?? null
+}
+
 function isOpenPin(chat, pin) {
   const chosen = openCard.get(chat.key)
   if (chosen !== undefined) return chosen === pin.id
+  if (listsAll() && chat.highlight?.pin !== pin.id) {
+    const key = `${chat.key}:${pin.id}`
+    return autoOpen === key || Boolean(drafts.get(key)) // an unsent reply stays in view
+  }
   return defaultOpen(chat) === pin.id
 }
 
@@ -646,6 +664,9 @@ const above = new Set()
 function look(key) {
   const roof = ceiling()
   let most = 0
+  // Scrolling moves by whole pixels, so a held card can be a fraction off its place. Its place is
+  // kept, or the fractions would add up over many updates.
+  const place = key !== undefined && key === eye.key ? eye.tops.get(key) : undefined
   eye.key = key ?? null
   eye.y = pageYOffset
   eye.tops.clear()
@@ -656,6 +677,7 @@ function look(key) {
     if (key === undefined && seen > most) { most = seen; eye.key = el.dataset.card }
     if (r.bottom > roof + 8) above.delete(el.dataset.card)
   }
+  if (place !== undefined && Math.abs(eye.tops.get(key) - place) < 1) eye.tops.set(key, place)
   for (const k of above) if (!eye.tops.has(k)) above.delete(k)
   $('above').hidden = above.size === 0
   $('above').textContent = `\u2191 ${above.size} new above`
@@ -712,7 +734,8 @@ function render(force = false) {
   renderTabs()
   for (const b of document.querySelectorAll('.mode button')) b.setAttribute('aria-checked', String(b.dataset.mode === state.config.mode))
   const chats = viewChats()
-  const all = !ONLY && !perChat() && selected === ALL
+  chooseOpen(chats, holding)
+  const all = listsAll()
   const pins = chats.flatMap(c => c.pins.filter(p => !gone.has(`p:${c.key}:${p.id}`)).map(p => ({ c, p })))
   $('count').textContent = pins.length ? String(pins.length) : ''
   // A highlighted item leads the list, so it is not repeated under Decisions or Answers.

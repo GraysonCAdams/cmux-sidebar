@@ -33,7 +33,7 @@ async function tool(session: string, name: string, args: Record<string, unknown>
     body: JSON.stringify({ name, args, identity: { agent: 'codex', sessionId: session, cwd: `/tmp/${session}` } }) })
   return (await r.json() as { text: string }).text
 }
-const answer = (session: string, topic: string): Promise<string> => tool(session, 'pin_item', { kind: 'answer', topic, question: 'q', body: 'A few words.\n\nAnd a few more.' })
+const answer = (session: string, topic: string): Promise<string> => tool(session, 'pin_item', { kind: 'answer', topic, question: `q ${topic}`, body: 'A few words.\n\nAnd a few more.' })
 
 try {
   for (let i = 0; i < 50; i += 1) { try { if ((await fetch(`${BASE}/api/health`)).ok) break } catch { /* not up */ } await new Promise(r => setTimeout(r, 100)) }
@@ -145,7 +145,7 @@ try {
     const [b, f] = [(await open.boundingBox())!, (await card.locator('.html-frame').boundingBox())!]
     check(b.y + b.height <= f.y + 1 && Math.abs(b.x + b.width - (f.x + f.width)) <= 8, 'Open in browser sits at the top right of the page')
     await open.click()
-    await p.waitForTimeout(500)
+    for (let i = 0; i < 50 && opened().length === 0; i += 1) await p.waitForTimeout(100)
   }
   check(has && opened().at(-1)?.startsWith(`${BASE}/raw/`) === true, `and opens the page there (${opened().at(-1)})`)
   await browser.close()
