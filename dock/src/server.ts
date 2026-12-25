@@ -16,10 +16,10 @@ import { basename, dirname, extname, join, normalize, resolve, sep, isAbsolute }
 import { fileURLToPath } from 'node:url'
 import {
   addPin, addShow, decisionCount, dismissShows, endTurn, isBehind, isPaneWanted, labelOf, openNote, openShows, ordered, refNote, refOf, refsIn,
-  isOnScreen, isReadable, linkOf, markSeen, relateShow, removePins, setHighlight, startStep, startTurn, summary, viewedNote,
+  linkOf, relateShow, removePins, setHighlight, startAutoTurn, startStep, startTurn, summary, viewedNote, writtenIn,
 } from './board.ts'
 import { BASE_URL, CHATS_DIR, CLICKS_FILE, HOST, MEDIA_DIR, PORT, STATE_DIR, TOKEN_FILE, readConfig, readToken, writeConfig } from './config.ts'
-import { agentAbove, attachedSockets, browse, closeSurface, docksShowing, dtachNameOf, endReview, focusChat, hideDock, isCmuxFront, readScreen, showDock, isAlive, isBrowserEnabled, openDock, panesAt, publishSidebar, sayToChat, selectWorkspace, tree, viewerOf, workspaceOf, workspaceTitle } from './cmux.ts'
+import { agentAbove, attachedSockets, browse, closeSurface, docksShowing, dtachNameOf, endReview, focusChat, hideDock, showDock, isAlive, isBrowserEnabled, openDock, panesAt, publishSidebar, sayToChat, selectWorkspace, tree, viewerOf, workspaceOf, workspaceTitle } from './cmux.ts'
 import { cleanOptions, parseOptions } from './options.ts'
 import { ACCEPTS, accepts, contentType, documentFormat, pngSize } from './media.ts'
 import { Store, chatKey } from './store.ts'
@@ -238,10 +238,14 @@ export class Viewer {
     if (agent === 'claude' && above !== null) this.store.bindPid(above.pid, chatKey(agent, sessionId))
     const c = await this.chatFor(id, event === 'session-start')
     if (event !== 'prompt') return {}
+    const text = writtenIn(str(payload.prompt))
+    if (text === '') { // news from a job or another chat: nothing to clear on the person's behalf
+      if (this.store.update(c.key, startAutoTurn) !== undefined) await this.changed(c.key)
+      return {}
+    }
     const had = c.highlight !== undefined
     const next = this.store.update(c.key, startTurn) ?? c
     if (had || next.pins.length > 0) await this.changed(c.key)
-    const text = str(payload.prompt)
     const seen = this.viewed.get(c.key)
     const viewedPin = refsIn(text).length === 0 && seen !== undefined && Date.now() - seen.at < VIEW_FRESH_MS
       ? next.pins.find(p => p.id === seen.id)
@@ -470,7 +474,7 @@ export class Viewer {
       highlight: c.highlight ?? null,
       wanted: isPaneWanted(c),
       updatedAt: c.updatedAt,
-      pins: ordered(c).filter(p => p.seenAt === undefined).map(p => ({
+      pins: ordered(c).map(p => ({
         ...p, shown: labelOf(p), ref: refOf(p), behind: isBehind(c, p),
         ...(p.kind === 'decision' ? { options: p.options ?? parseOptions(p.body) } : {}),
       })),
@@ -614,35 +618,7 @@ export class Viewer {
       this.focusKey = key
       for (const res of this.clients) res.write(`event: focus\ndata: ${key ?? ''}\n\n`)
     }
-    await this.watchSeen()
     await this.closeWhenEmpty()
-  }
-
-  private seenAt = 0
-
-  /**
-   * Marks answers the person has read in the chat itself, so the pane does not list them: while
-   * cmux is in front, the selected tab is a chat with unread answers, and the tab's visible
-   * screen (wherever it is scrolled to) holds the chat's own wording of one (see isOnScreen).
-   * An item that marks the chat orange in the sidebar is left alone (see isReadable).
-   * Every 2 s, and only reads a screen when such a chat is the one in view.
-   */
-  private async watchSeen(): Promise<void> {
-    if (Date.now() - this.seenAt < 2000) return
-    this.seenAt = Date.now()
-    const unread = this.store.visible().filter(c => c.agentPid !== undefined && isAlive(c.agentPid) && c.pins.some(p => isReadable(c, p)))
-    if (unread.length === 0) return
-    const surface = (await tree(900))?.active?.surface_id
-    if (surface === undefined || !(await isCmuxFront())) return
-    for (const c of unread) {
-      if ((await viewerOf(c.agentPid as number, c.workspaceId))?.surface !== surface) continue
-      const screen = await readScreen(surface)
-      const ids = c.pins.filter(p => isReadable(c, p) && isOnScreen(p.body, screen)).map(p => p.id)
-      if (ids.length === 0) return
-      log(`read in chat ${c.key}: ${ids.join(', ')}`)
-      if (this.store.update(c.key, x => markSeen(x, ids)) !== undefined) void this.changed(c.key)
-      return
-    }
   }
 
   /**

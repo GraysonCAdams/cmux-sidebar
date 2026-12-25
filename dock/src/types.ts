@@ -56,8 +56,6 @@ export interface Pin {
   step: number
   /** The chat's prompt count when it was pinned. */
   prompt: number
-  /** An answer the person read in the chat itself (see isOnScreen): the pane leaves it out. */
-  seenAt?: number
 }
 
 export type ShowTool = 'image' | 'video' | 'audio' | 'document' | 'html'

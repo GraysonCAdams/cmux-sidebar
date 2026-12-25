@@ -443,15 +443,3 @@ export async function focusChat(agentPid: number, prefer?: string): Promise<bool
   return /^OK/m.test(await cmux(['focus-panel', '--panel', v.surface, '--workspace', v.workspace]))
 }
 
-/** True while cmux is the frontmost app, so its selected tab is on the person's screen. */
-export async function isCmuxFront(): Promise<boolean> {
-  try {
-    const asn = (await sh('/usr/bin/lsappinfo', ['front'])).trim()
-    return asn !== '' && (await sh('/usr/bin/lsappinfo', ['info', '-only', 'bundleid', asn])).includes('"com.cmuxterm.app"')
-  } catch { return false }
-}
-
-/** The text in a terminal's visible viewport, where the person has scrolled it to. */
-export async function readScreen(surfaceId: string): Promise<string> {
-  try { return await cmux(['read-screen', '--surface', surfaceId]) } catch { return '' }
-}

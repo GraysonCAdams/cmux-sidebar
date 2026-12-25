@@ -4,8 +4,8 @@ import { mkdtempSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  addPin, addShow, dismissShows, emptyChat, endTurn, isBehind, isOnScreen, isPaneWanted, isReadable, labelOf, linkOf, markSeen, openNote, ordered, openShows, refNote, refOf,
-  relateShow, removePins, setHighlight, startStep, startTurn, threadOf,
+  addPin, addShow, ageOf, dismissShows, emptyChat, endTurn, isBehind, isPaneWanted, labelOf, linkOf, openNote, ordered, openShows, refNote, refOf,
+  relateShow, removePins, setHighlight, startAutoTurn, startStep, startTurn, threadOf, writtenIn,
 } from '../src/board.ts'
 import { Store, chatKey } from '../src/store.ts'
 
@@ -85,9 +85,7 @@ test('a highlight made with a pin ends when that pin is read, cleared or superse
     return setHighlight(c, 'New email', { pin: 'A2' })
   }
   assert.equal(removePins(flagged(), ['A1']).highlight?.reason, 'New email', 'another pin leaves it alone')
-  assert.equal(markSeen(flagged(), ['A1']).highlight?.reason, 'New email')
   assert.equal(removePins(flagged(), ['A2']).highlight, undefined, 'cleared')
-  assert.equal(markSeen(flagged(), ['A2']).highlight, undefined, 'read in the chat')
   assert.equal(addPin(flagged(), pin('answer', 'newer'), ['A2']).highlight, undefined, 'superseded')
   const alone = setHighlight(addPin(emptyChat('k'), pin('answer', 'a')), 'Build broke', { body: 'It failed.' })
   assert.equal(removePins(alone, ['A1']).highlight?.body, 'It failed.', 'one with no pin stays')
@@ -234,50 +232,25 @@ test('relateShow: a repeat stays quiet, a revision from another chat in the work
   assert.deepEqual(afterClear, { repeat: false, revises: [] }, 'a revision of cleared work is a new card, shown once')
 })
 
-// An agent rewords its pinned answer in the chat; another message shares a few words with it.
-const BLUR = 'The header blurs the photos behind it with a thin material, then adds a **40% background color**. The material softens the whole area and the tint mutes the colors. Removing just the tint brings more color through. With only a soft edge, “New arrivals” overlaps the photo caption, as shown below. I’d keep the blur and drop the tint.'
-const SCREEN_OTHER = `• The label clips even when I close the menu without changing the size. That rules out the
-  photo reload. I measured the digits shrinking from 103 × 34 pixels to 70 × 22, and I’ll use
-  that same check on the new build.
-    ▸ 21 tool calls · Ran tail -4 build/verified.log
-`
-const SCREEN_RESTATED = `• The header comparison is in the Dock. With a soft edge alone, “New arrivals” shows
-  through the photo caption. I’d keep the blur and remove the 40% tint so more photo color comes
-  through. That comparison hasn’t changed your build.
-    ▸ 42 tool calls · Ran bash step "point 36 82" "wait 0.5" "end"
-`
-
-test('an answer counts as on screen when a message there restates it, and not otherwise', () => {
-  assert.equal(isOnScreen(BLUR, SCREEN_OTHER + '\n' + SCREEN_RESTATED), true)
-  assert.equal(isOnScreen(BLUR, SCREEN_OTHER), false)
-  assert.equal(isOnScreen('', SCREEN_RESTATED), false)
+test('news from a job or another chat makes no item older and clears no highlight', () => {
+  const note = '<system-reminder>\n[SYSTEM NOTIFICATION]\n<task-notification>\n<summary>done</summary>\n</task-notification>\n</system-reminder>'
+  assert.equal(writtenIn(note), '')
+  assert.equal(writtenIn(`${note}\nswitch them all`), 'switch them all', 'a message that came along with one')
+  let c = addPin(emptyChat('k'), pin('answer', 'build'))
+  c = setHighlight(c, 'ready to test', { pin: 'A1' })
+  c = startAutoTurn(startAutoTurn(c))
+  assert.equal(ageOf(c, c.pins[0]!), 0)
+  assert.equal(c.highlight?.reason, 'ready to test')
+  assert.equal(isPaneWanted(c), true, 'and the pane still shows it')
+  assert.equal(ageOf(startTurn(c), c.pins[0]!), 1, 'a message of theirs counts')
 })
 
-test('an answer read in the chat no longer opens the pane', () => {
-  let c = addPin(emptyChat('k'), { kind: 'answer', topic: 'blur', question: 'q', body: BLUR })
-  c = startStep(startStep(c))
-  assert.equal(isPaneWanted(c), true, 'behind later output and unread')
-  c = markSeen(c, ['A1'])
-  assert.equal(isPaneWanted(c), false)
-  assert.equal(c.pins.length, 1, 'still open for the agent')
-})
-
-test('an answer is not taken as read before the turn that pinned it has ended', () => {
-  let c = addPin(startTurn(emptyChat('k')), { kind: 'answer', topic: 'blur', question: 'q', body: BLUR })
-  assert.equal(isReadable(c, c.pins[0]!), false, 'its reply is not written yet')
-  assert.equal(isReadable(endTurn(c), c.pins[0]!), true, 'the turn is over')
-  c = startTurn(c)
-  assert.equal(isReadable(c, c.pins[0]!), true, 'an earlier turn made it')
-})
-
-test('an item that marks the chat orange is never taken as read from the screen', () => {
-  let c = addPin(emptyChat('k'), { kind: 'answer', topic: 'blur', question: 'q', body: BLUR })
-  c = addPin(c, { kind: 'answer', topic: 'build', question: 'q', body: BLUR })
-  c = addPin(c, { kind: 'decision', topic: 'go', question: 'q', body: BLUR })
-  c = setHighlight(c, 'ready to test', { pin: c.pins[1]?.id })
-  assert.deepEqual(c.pins.map(p => isReadable(c, p)), [true, false, false], 'only the plain answer')
-  c = startTurn(c)
-  assert.deepEqual(c.pins.map(p => isReadable(c, p)), [true, true, false], 'the next prompt ends the highlight, so its answer can be read')
-  c = markSeen(c, ['A1'])
-  assert.equal(isReadable(c, c.pins[0]!), false, 'already read')
+test('one card per question: a newer answer takes the place of one on the same topic or question', () => {
+  let c = addPin(emptyChat('k'), { ...pin('answer', 'Memory'), question: 'Memory?' })
+  c = addPin(c, { ...pin('decision', 'Memory'), question: 'Restart them?' })
+  c = addPin(c, { ...pin('answer', 'memory'), question: 'Hello? Memory?' })
+  assert.deepEqual(c.pins.map(p => p.id), ['D1', 'A2'], 'the decision stays')
+  c = addPin(c, { ...pin('answer', 'Mac memory'), question: 'hello? memory?' })
+  c = addPin(c, { ...pin('answer', 'Chrome'), question: 'Why so many windows?' })
+  assert.deepEqual(c.pins.map(p => p.id), ['D1', 'A3', 'A4'])
 })

@@ -96,13 +96,9 @@ What it shows:
   (`` `2 ``, `#A1`; click it to copy), topic, time, the question, the markdown body and an
   optional image. Ack clears it. An answer still the latest reply in the chat says "in chat".
   The oldest decision behind later output starts open.
-- **Read in the chat.** An answer you have already read in its chat leaves the pane and does
-  not open it, once the turn that pinned it has ended: every 2 s, while cmux is the front app and a chat with unread answers is the
-  selected tab, the viewer reads that tab's visible screen (wherever it is scrolled to) and
-  marks an answer read when a message there restates it (`isOnScreen` in `src/board.ts`: at
-  least 6 shared meaning words, a quarter of the message's own). It stays open for the agent,
-  which still gets it in the note beside each prompt. What marks the chat orange in the
-  sidebar, a decision or a highlighted item, stays in the pane even while you look at the chat.
+- **Answers stay** until you Ack them, reply to them, or a newer answer on the same topic or question
+  takes their place. News from a background job or another chat does not count as a message of
+  yours, so it neither ages an answer nor asks the agent to clear one.
 - **Reply as** on a card brings its chat's tab to the front and types `<ref> ` (`#A63 `) into
   the chat's message box without sending, for you to finish (`cmux send` without Enter). If the chat cannot take it, the ref is copied instead.
 - **Accidental clicks.** A mouse click less than 0.3 s after the pointer reached an option may be a

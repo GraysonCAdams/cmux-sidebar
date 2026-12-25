@@ -68,7 +68,10 @@ export function addPin(c: Chat, pin: NewPin, supersedes: readonly string[] = [],
   const aseq = c.aseq + (isDecision ? 0 : 1)
   const label = isDecision ? `D${dseq}` : `A${aseq}`
   const added: Pin = { ...pin, id: label, label, at, step: c.step, prompt: c.prompts }
-  const kept = c.pins.filter(p => !supersedes.some(ref => isNamed(p, ref)))
+  const same = (a: string, b: string): boolean => a.trim() !== '' && a.trim().toLowerCase() === b.trim().toLowerCase()
+  // One card per question: a newer answer on the same topic or question takes the older one's place.
+  const isRepeat = (p: Pin): boolean => !isDecision && p.kind === 'answer' && (same(p.topic, pin.topic) || same(p.question, pin.question))
+  const kept = c.pins.filter(p => !supersedes.some(ref => isNamed(p, ref)) && !isRepeat(p))
   return withoutStaleHighlight({ ...c, dseq, aseq, pins: [...kept, added], hasPinned: true, updatedAt: at })
 }
 
@@ -86,6 +89,19 @@ export function startTurn(c: Chat): Chat {
   const { highlight: _, ...rest } = c
   const step = c.step + 1
   return { ...rest, step, hold: step + 2, isIdle: false, prompts: c.prompts + 1, updatedAt: Date.now() }
+}
+
+/**
+ * A turn the person did not start: a background job's news or another chat's message. It is not
+ * one of their messages, so no item gets older by it, nothing is held back, and a highlight stays.
+ */
+export function startAutoTurn(c: Chat): Chat {
+  return { ...c, step: c.step + 1, isIdle: false, updatedAt: Date.now() }
+}
+
+/** What the person wrote in a prompt: the text without the notices the agent's program put in. */
+export function writtenIn(prompt: string): string {
+  return prompt.replace(/<(system-reminder|task-notification)>[\s\S]*?<\/\1>/g, '').trim()
 }
 
 /** One tool call finished within the turn. */
@@ -106,7 +122,7 @@ export function setHighlight(c: Chat, reason: string, more: Pick<Highlight, 'pin
 /** Drops a highlight whose pin is no longer listed: cleared, superseded, or already read when it was set. */
 function withoutStaleHighlight(c: Chat): Chat {
   const pin = c.highlight?.pin
-  return pin === undefined || c.pins.some(p => p.id === pin && p.seenAt === undefined) ? c : setHighlight(c, '')
+  return pin === undefined || c.pins.some(p => p.id === pin) ? c : setHighlight(c, '')
 }
 
 /** A link from a tool call: none given is undefined, and one that is not a web page is null. */
@@ -127,14 +143,13 @@ export function ageOf(c: Chat, p: Pin): number {
 }
 
 /**
- * The pane is worth showing while some open item is behind later output (an
- * answer already read in the chat does not count), or while the chat is idle
- * with a decision open. A prompt's hold only keeps a
+ * The pane is worth showing while some open item is behind later output, or
+ * while the chat is idle with a decision open. A prompt's hold only keeps a
  * closed pane from opening.
  */
 export function isPaneWanted(c: Chat, isOpen = false): boolean {
   const isWaiting = c.isIdle && c.pins.some(p => p.kind === 'decision')
-  return (isOpen || c.step >= c.hold) && (isWaiting || c.pins.some(p => isBehind(c, p) && p.seenAt === undefined))
+  return (isOpen || c.step >= c.hold) && (isWaiting || c.pins.some(p => isBehind(c, p)))
 }
 
 /** Decisions first, then answers, each oldest first. */
@@ -264,54 +279,4 @@ export function dismissShows(c: Chat, refs: readonly string[]): Chat {
 /** Versions in one thread, oldest first. */
 export function threadOf(c: Chat, thread: number): Show[] {
   return c.shows.filter(s => s.thread === thread)
-}
-
-// ---- answers the person has already read in the chat
-
-const STOP = new Set(('the and for with that this then than from into your you are was were have has had but not its what when ' +
-  'which while will would can could just only more most also over under them they there their our out all any been being does did ' +
-  'done about after before like make makes made use used using one two now still each both here').split(' '))
-
-/** The words that carry an answer's meaning: lowercase, no link targets, no short or filler words. */
-function wordsOf(s: string): string[] {
-  return s.toLowerCase()
-    .replace(/\]\([^)]*\)/g, ' ')
-    .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/[\u2019']/g, '')
-    .split(/[^a-z0-9%]+/)
-    .filter(w => w.length >= 3 && !STOP.has(w))
-}
-
-/**
- * True when the chat's visible screen holds a message that says what the answer says. The chat
- * restates the pinned answer in its own words, so this compares words, not text: some message on
- * screen (a bullet's lines up to the next blank line or bullet) shares at least 6 meaning words
- * with the answer, and those make up at least a quarter of the message's own (measured 2026-12-20:
- * the restated answer scored 13 of 33, the closest unrelated message 4 of 102).
- */
-export function isOnScreen(body: string, screen: string): boolean {
-  const want = new Set(wordsOf(body))
-  if (want.size === 0) return false
-  return screen.split(/\n\s*\n|\n(?=\s*[\u2022\u23FA\u25CF])/).some(block => {
-    const have = new Set(wordsOf(block))
-    let shared = 0
-    for (const w of have) if (want.has(w)) shared += 1
-    return shared >= 6 && shared / have.size >= 0.25
-  })
-}
-
-/** Marks answers as read in the chat (see isReadable): the pane stops listing them, and they stay open for the agent. */
-export function markSeen(c: Chat, ids: readonly string[], at = Date.now()): Chat {
-  return withoutStaleHighlight({ ...c, pins: c.pins.map(p => ids.includes(p.id) ? { ...p, seenAt: at } : p), updatedAt: at })
-}
-
-/**
- * May the viewer take this item off the pane because its text is on the person's screen? Only a
- * plain unread answer: what marks the chat orange in the sidebar (a decision, or the item that
- * carries the highlight) stays listed until it is dealt with, even with the chat in view. Nor one
- * pinned in a turn that still runs: its reply is not written yet, and the text on screen is the
- * agent's own call that made the pin.
- */
-export function isReadable(c: Chat, p: Pin): boolean {
-  return p.kind === 'answer' && p.seenAt === undefined && c.highlight?.pin !== p.id && (c.isIdle || p.prompt < c.prompts)
 }
