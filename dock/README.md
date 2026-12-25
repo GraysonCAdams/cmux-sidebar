@@ -97,7 +97,7 @@ What it shows:
   optional image. Ack clears it. An answer still the latest reply in the chat says "in chat".
   The oldest decision behind later output starts open.
 - **Read in the chat.** An answer you have already read in its chat leaves the pane and does
-  not open it: every 2 s, while cmux is the front app and a chat with unread answers is the
+  not open it, once the turn that pinned it has ended: every 2 s, while cmux is the front app and a chat with unread answers is the
   selected tab, the viewer reads that tab's visible screen (wherever it is scrolled to) and
   marks an answer read when a message there restates it (`isOnScreen` in `src/board.ts`: at
   least 6 shared meaning words, a quarter of the message's own). It stays open for the agent,

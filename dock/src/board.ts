@@ -308,8 +308,10 @@ export function markSeen(c: Chat, ids: readonly string[], at = Date.now()): Chat
 /**
  * May the viewer take this item off the pane because its text is on the person's screen? Only a
  * plain unread answer: what marks the chat orange in the sidebar (a decision, or the item that
- * carries the highlight) stays listed until it is dealt with, even with the chat in view.
+ * carries the highlight) stays listed until it is dealt with, even with the chat in view. Nor one
+ * pinned in a turn that still runs: its reply is not written yet, and the text on screen is the
+ * agent's own call that made the pin.
  */
 export function isReadable(c: Chat, p: Pin): boolean {
-  return p.kind === 'answer' && p.seenAt === undefined && c.highlight?.pin !== p.id
+  return p.kind === 'answer' && p.seenAt === undefined && c.highlight?.pin !== p.id && (c.isIdle || p.prompt < c.prompts)
 }

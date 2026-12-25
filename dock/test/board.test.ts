@@ -262,6 +262,14 @@ test('an answer read in the chat no longer opens the pane', () => {
   assert.equal(c.pins.length, 1, 'still open for the agent')
 })
 
+test('an answer is not taken as read before the turn that pinned it has ended', () => {
+  let c = addPin(startTurn(emptyChat('k')), { kind: 'answer', topic: 'blur', question: 'q', body: BLUR })
+  assert.equal(isReadable(c, c.pins[0]!), false, 'its reply is not written yet')
+  assert.equal(isReadable(endTurn(c), c.pins[0]!), true, 'the turn is over')
+  c = startTurn(c)
+  assert.equal(isReadable(c, c.pins[0]!), true, 'an earlier turn made it')
+})
+
 test('an item that marks the chat orange is never taken as read from the screen', () => {
   let c = addPin(emptyChat('k'), { kind: 'answer', topic: 'blur', question: 'q', body: BLUR })
   c = addPin(c, { kind: 'answer', topic: 'build', question: 'q', body: BLUR })
