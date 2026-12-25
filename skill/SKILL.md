@@ -247,6 +247,6 @@ The repo is where this skill links to: `cd "$(cd ~/.claude/skills/cmux-sidebar &
 
 A tooltip is `Tip(() => text)` inside a view with a `hoverBackground`; `.help` does nothing in cmux.
 `cmux-sidebar-tips` draws it (`install --tips`; no tooltips at all usually means it lacks the
-Accessibility permission).
+Accessibility permission, which macOS 27 lists as Device Control and Data Access).
 
 `cmux-sidebar update` brings in what other machines published.

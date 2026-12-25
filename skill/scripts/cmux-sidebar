@@ -1045,7 +1045,7 @@ def install_tips():
         write(TIPS_BUILT, source + "\n")
     load_agent(TIPS_LABEL, TIPS_AGENT, {"ProgramArguments": [str(TIPS_BIN)], "KeepAlive": True, "ProcessType": "Interactive"}, fresh)
     if fresh:
-        print("tips     macOS asks once: allow cmux-sidebar-tips in System Settings > Privacy & Security > Accessibility.\n"
+        print("tips     macOS asks once: allow cmux-sidebar-tips in System Settings > Privacy & Security >\n         Device Control and Data Access (Accessibility on older versions).\n"
               "         If it is listed there from before and no tooltip shows, remove it with - and allow it again")
 
 
@@ -1189,7 +1189,7 @@ def uninstall(name):
     unload_agent(TIPS_LABEL, TIPS_AGENT)
     if TIPS_BIN.exists():
         TIPS_BIN.unlink()
-        print("removed  %s  (its entry under Accessibility in System Settings can go too)" % TIPS_BIN)
+        print("removed  %s  (its entry in System Settings > Privacy & Security can go too)" % TIPS_BIN)
     TIPS_BUILT.unlink(missing_ok=True)
     remove_hooks()
     uninstall_dock()
