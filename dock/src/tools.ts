@@ -49,7 +49,7 @@ const HIGHLIGHT_DESCRIPTION = [
   'It also gets a card at the top of the Needs attention pane: always pass `body` (what happened and what they should do)',
   'and, when it is about a web page, `url`.',
   "It lasts until the user's next message in this chat; an empty reason removes it sooner.",
-  'pin_item takes the same `highlight` when the highlight goes with a pin: that pin is then the card, and the highlight ends once the pin is read or cleared.',
+  'pin_item takes the same `highlight` when the highlight goes with a pin: that pin is then the card, and the highlight ends once the pin is cleared.',
 ].join(' ')
 
 const LINK = {

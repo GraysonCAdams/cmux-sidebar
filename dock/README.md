@@ -101,7 +101,8 @@ What it shows:
   selected tab, the viewer reads that tab's visible screen (wherever it is scrolled to) and
   marks an answer read when a message there restates it (`isOnScreen` in `src/board.ts`: at
   least 6 shared meaning words, a quarter of the message's own). It stays open for the agent,
-  which still gets it in the note beside each prompt.
+  which still gets it in the note beside each prompt. What marks the chat orange in the
+  sidebar, a decision or a highlighted item, stays in the pane even while you look at the chat.
 - **Reply as** on a card brings its chat's tab to the front and types `<ref> ` (`#A63 `) into
   the chat's message box without sending, for you to finish (`cmux send` without Enter). If the chat cannot take it, the ref is copied instead.
 - **Options.** A decision's answers are rows under its body: the key, the label in bold, a
@@ -121,7 +122,7 @@ What it shows:
   show a link to it ("Image in #n below") instead, so it is not drawn twice; clearing the shown
   card brings the image back to the pin.
 - **Highlighted**: a highlighted chat's card leads the list in the flag colour. A highlight made
-  with a pin is that pin's card, and ends when the pin is read in the chat, acked, cleared or
+  with a pin is that pin's card, and ends at your next message there or when the pin is acked, cleared or
   superseded; one made alone (`highlight_chat`) is a card with its text, its link, Go to chat and
   Dismiss.
 - **Answers**: Ack on a card, or Clear all on the section (the answers the current tab lists,

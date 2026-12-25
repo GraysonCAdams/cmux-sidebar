@@ -16,7 +16,7 @@ import { basename, dirname, extname, join, normalize, resolve, sep, isAbsolute }
 import { fileURLToPath } from 'node:url'
 import {
   addPin, addShow, decisionCount, dismissShows, endTurn, isBehind, isPaneWanted, labelOf, openNote, openShows, ordered, refNote, refOf, refsIn,
-  isOnScreen, linkOf, markSeen, relateShow, removePins, setHighlight, startStep, startTurn, summary, viewedNote,
+  isOnScreen, isReadable, linkOf, markSeen, relateShow, removePins, setHighlight, startStep, startTurn, summary, viewedNote,
 } from './board.ts'
 import { BASE_URL, CHATS_DIR, HOST, MEDIA_DIR, PORT, STATE_DIR, TOKEN_FILE, readConfig, readToken, writeConfig } from './config.ts'
 import { agentAbove, attachedSockets, browse, closeSurface, docksShowing, dtachNameOf, endReview, focusChat, hideDock, isCmuxFront, readScreen, showDock, isAlive, isBrowserEnabled, openDock, panesAt, publishSidebar, sayToChat, selectWorkspace, tree, viewerOf, workspaceOf, workspaceTitle } from './cmux.ts'
@@ -599,19 +599,20 @@ export class Viewer {
    * Marks answers the person has read in the chat itself, so the pane does not list them: while
    * cmux is in front, the selected tab is a chat with unread answers, and the tab's visible
    * screen (wherever it is scrolled to) holds the chat's own wording of one (see isOnScreen).
+   * An item that marks the chat orange in the sidebar is left alone (see isReadable).
    * Every 2 s, and only reads a screen when such a chat is the one in view.
    */
   private async watchSeen(): Promise<void> {
     if (Date.now() - this.seenAt < 2000) return
     this.seenAt = Date.now()
-    const unread = this.store.visible().filter(c => c.agentPid !== undefined && isAlive(c.agentPid) && c.pins.some(p => p.kind === 'answer' && p.seenAt === undefined))
+    const unread = this.store.visible().filter(c => c.agentPid !== undefined && isAlive(c.agentPid) && c.pins.some(p => isReadable(c, p)))
     if (unread.length === 0) return
     const surface = (await tree(900))?.active?.surface_id
     if (surface === undefined || !(await isCmuxFront())) return
     for (const c of unread) {
       if ((await viewerOf(c.agentPid as number, c.workspaceId))?.surface !== surface) continue
       const screen = await readScreen(surface)
-      const ids = c.pins.filter(p => p.kind === 'answer' && p.seenAt === undefined && isOnScreen(p.body, screen)).map(p => p.id)
+      const ids = c.pins.filter(p => isReadable(c, p) && isOnScreen(p.body, screen)).map(p => p.id)
       if (ids.length === 0) return
       log(`read in chat ${c.key}: ${ids.join(', ')}`)
       if (this.store.update(c.key, x => markSeen(x, ids)) !== undefined) void this.changed(c.key)

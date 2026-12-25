@@ -103,7 +103,7 @@ export function setHighlight(c: Chat, reason: string, more: Pick<Highlight, 'pin
   return reason === '' ? rest : { ...rest, highlight: { reason, ...more, at }, updatedAt: at }
 }
 
-/** Drops a highlight whose pin the person has read in the chat, or that is no longer open. */
+/** Drops a highlight whose pin is no longer listed: cleared, superseded, or already read when it was set. */
 function withoutStaleHighlight(c: Chat): Chat {
   const pin = c.highlight?.pin
   return pin === undefined || c.pins.some(p => p.id === pin && p.seenAt === undefined) ? c : setHighlight(c, '')
@@ -300,7 +300,16 @@ export function isOnScreen(body: string, screen: string): boolean {
   })
 }
 
-/** Marks answers as read in the chat: the pane stops listing them, a highlight on one ends, and they stay open for the agent. */
+/** Marks answers as read in the chat (see isReadable): the pane stops listing them, and they stay open for the agent. */
 export function markSeen(c: Chat, ids: readonly string[], at = Date.now()): Chat {
   return withoutStaleHighlight({ ...c, pins: c.pins.map(p => ids.includes(p.id) ? { ...p, seenAt: at } : p), updatedAt: at })
+}
+
+/**
+ * May the viewer take this item off the pane because its text is on the person's screen? Only a
+ * plain unread answer: what marks the chat orange in the sidebar (a decision, or the item that
+ * carries the highlight) stays listed until it is dealt with, even with the chat in view.
+ */
+export function isReadable(c: Chat, p: Pin): boolean {
+  return p.kind === 'answer' && p.seenAt === undefined && c.highlight?.pin !== p.id
 }

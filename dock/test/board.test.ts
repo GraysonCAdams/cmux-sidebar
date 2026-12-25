@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  addPin, addShow, dismissShows, emptyChat, endTurn, isBehind, isOnScreen, isPaneWanted, labelOf, linkOf, markSeen, openNote, ordered, openShows, refNote, refOf,
+  addPin, addShow, dismissShows, emptyChat, endTurn, isBehind, isOnScreen, isPaneWanted, isReadable, labelOf, linkOf, markSeen, openNote, ordered, openShows, refNote, refOf,
   relateShow, removePins, setHighlight, startStep, startTurn, threadOf,
 } from '../src/board.ts'
 import { Store, chatKey } from '../src/store.ts'
@@ -244,4 +244,16 @@ test('an answer read in the chat no longer opens the pane', () => {
   c = markSeen(c, ['A1'])
   assert.equal(isPaneWanted(c), false)
   assert.equal(c.pins.length, 1, 'still open for the agent')
+})
+
+test('an item that marks the chat orange is never taken as read from the screen', () => {
+  let c = addPin(emptyChat('k'), { kind: 'answer', topic: 'blur', question: 'q', body: BLUR })
+  c = addPin(c, { kind: 'answer', topic: 'build', question: 'q', body: BLUR })
+  c = addPin(c, { kind: 'decision', topic: 'go', question: 'q', body: BLUR })
+  c = setHighlight(c, 'ready to test', { pin: c.pins[1]?.id })
+  assert.deepEqual(c.pins.map(p => isReadable(c, p)), [true, false, false], 'only the plain answer')
+  c = startTurn(c)
+  assert.deepEqual(c.pins.map(p => isReadable(c, p)), [true, true, false], 'the next prompt ends the highlight, so its answer can be read')
+  c = markSeen(c, ['A1'])
+  assert.equal(isReadable(c, c.pins[0]!), false, 'already read')
 })
